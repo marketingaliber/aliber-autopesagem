@@ -56,5 +56,5 @@ não programa: explique em português simples, com passo a passo, e entregue sem
   o técnico troca em Painel > Técnico (senha do Aliber Print, hash em core/marca.json).
 - Publicar: aumentar version; commit/push; `WINEDEBUG=-all npx electron-builder --win nsis --x64 --publish never`;
   ramo `versao-X.Y.Z` com `AliberAutopesagem-Instalador.exe`, `.blockmap`, `latest.yml`, `NOTAS.md`; o dono roda
-  Actions > Publicar versão (workflow igual ao do aliber-etiquetas, ainda a copiar).
+  Actions > Publicar versão (.github/workflows/publicar.yml).
 - Nunca subir dados de clientes (bancos .db, fila.json).
