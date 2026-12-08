@@ -1,0 +1,54 @@
+// Configuração do Aliber Autopesagem, em %APPDATA%\Aliber Autopesagem (nunca apagar).
+import fs from "node:fs";
+import path from "node:path";
+import { PADRAO_PRATO } from "./prato.js";
+import { PADRAO_FLUXO } from "./fluxo.js";
+
+let pasta = null;
+
+export const PADRAO = {
+  pastaPdv: "C:\\PDV+",
+  produtoKg: "",            // código do produto do self-service (por quilo) no PDV+
+  mostrarValor: true,
+  balanca: { ativa: true, origem: "serial", porta: "COM1", baud: 9600, dataBits: 8, paridade: "None", stopBits: "One",
+    protocolo: "auto", intervaloMs: 300, casasDecimais: 3, capacidadeKg: 15 },
+  prato: { ...PADRAO_PRATO },
+  fluxo: { ...PADRAO_FLUXO },
+  leitor: { modo: "teclado", porta: "COM3", baud: 9600 },
+  robo: { modo: "simulacao" },
+};
+
+export function iniciar(p) { pasta = p; fs.mkdirSync(pasta, { recursive: true }); }
+export const pastaDados = () => pasta;
+const arq = () => path.join(pasta, "config.json");
+
+function juntar(base, extra) {
+  const out = { ...base };
+  for (const [k, v] of Object.entries(extra || {})) {
+    out[k] = v && typeof v === "object" && !Array.isArray(v) && base[k] && typeof base[k] === "object" ? juntar(base[k], v) : v;
+  }
+  return out;
+}
+
+export function config() {
+  let salvo = {};
+  try { salvo = JSON.parse(fs.readFileSync(arq(), "utf8")); } catch {}
+  return juntar(PADRAO, salvo);
+}
+
+export function salvarConfig(c) {
+  const nova = juntar(config(), c);
+  const tmp = arq() + ".tmp";
+  fs.writeFileSync(tmp, JSON.stringify(nova, null, 2));
+  try { if (fs.existsSync(arq())) fs.copyFileSync(arq(), arq() + ".anterior"); } catch {}
+  fs.renameSync(tmp, arq());
+  return nova;
+}
+
+/** Registro do dia a dia (para o suporte), um arquivo por mês. */
+export function registrar(evento, dados) {
+  if (!pasta) return;
+  const agora = new Date();
+  const linha = JSON.stringify({ em: agora.toISOString(), evento, dados }) + "\n";
+  try { fs.appendFileSync(path.join(pasta, `registro-${agora.toISOString().slice(0, 7)}.log`), linha); } catch {}
+}

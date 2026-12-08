@@ -1,0 +1,49 @@
+{
+  "name": "aliber-autopesagem",
+  "productName": "Aliber Autopesagem",
+  "version": "0.1.0",
+  "description": "Autopesagem self-service da Aliber Informática / Sistemas para clientes do PDV+",
+  "author": "Aliber Informática / Sistemas",
+  "private": true,
+  "type": "module",
+  "main": "app/main.js",
+  "scripts": {
+    "start": "electron .",
+    "teste": "node testes/rodar.js",
+    "instalador": "electron-builder --win nsis --x64 --publish never"
+  },
+  "devDependencies": {
+    "electron": "^39.8.10",
+    "electron-builder": "^26.0.12"
+  },
+  "dependencies": {
+    "electron-updater": "^6.6.2"
+  },
+  "build": {
+    "appId": "br.com.aliber.autopesagem",
+    "productName": "Aliber Autopesagem",
+    "directories": { "output": "instalador" },
+    "files": ["app/**", "core/**", "panel/**", "package.json"],
+    "asar": false,
+    "win": {
+      "target": [{ "target": "nsis", "arch": ["x64"] }],
+      "icon": "build/icon.ico",
+      "executableName": "AliberAutopesagem"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": true,
+      "runAfterFinish": true,
+      "createDesktopShortcut": "always",
+      "createStartMenuShortcut": true,
+      "shortcutName": "Aliber Autopesagem",
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "installerHeaderIcon": "build/icon.ico",
+      "artifactName": "AliberAutopesagem-Instalador.exe",
+      "uninstallDisplayName": "Aliber Autopesagem",
+      "deleteAppDataOnUninstall": false
+    },
+    "publish": [{ "provider": "github", "owner": "marketingaliber", "repo": "aliber-autopesagem", "releaseType": "release" }]
+  }
+}

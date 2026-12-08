@@ -1,0 +1,124 @@
+// SERVIÇO — liga balança, prato, fluxo do quiosque, fila, robô, leitor e catálogo do PDV+.
+// Roda no processo principal do Electron (e nos testes, sem Electron).
+import { EventEmitter } from "node:events";
+import * as dados from "./dados.js";
+import { Balanca } from "./balanca.js";
+import { Prato } from "./prato.js";
+import { Fluxo, classificar } from "./fluxo.js";
+import { Fila } from "./fila.js";
+import { Robo, executorSimulado, executorPdv, conferenciaPdv, conferenciaSimulada } from "./robo.js";
+import { LeitorSerial } from "./leitor.js";
+import { lerCatalogo } from "./pdv.js";
+
+const ATUALIZAR_CATALOGO_MS = 2 * 60000;
+
+export class Servico extends EventEmitter {
+  constructor({ pasta, lerCat = lerCatalogo, executor = null, conferencia = null } = {}) {
+    super();
+    dados.iniciar(pasta);
+    this.cfg = dados.config();
+    this.lerCat = lerCat;
+    this.cat = null; this.erroCatalogo = null; this.lendoCatalogo = null;
+    this.balanca = new Balanca();
+    this.prato = new Prato(this.balanca, this.cfg.prato);
+    this.fila = new Fila(pasta);
+    this.leitor = new LeitorSerial();
+    this.fluxo = new Fluxo({
+      prato: this.prato,
+      cfg: this.cfg.fluxo,
+      catalogo: {
+        produto: (c) => this.cat?.produtos.get(String(c)) || null,
+        comanda: (n) => (this.cat ? this.cat.comandas.has(n) : null),
+        produtoKg: () => (this.cfg.produtoKg ? this.cat?.produtos.get(String(this.cfg.produtoKg)) || null : null),
+      },
+      enfileirar: (p) => this.fila.adicionar(p),
+      guardarPendente: (p) => this.fila.guardarPendente(p),
+      registrar: (ev, d) => dados.registrar(ev, d),
+    });
+    this.executorFixo = executor; this.conferenciaFixa = conferencia;
+    this.robo = new Robo({ fila: this.fila, ...this.montarRobo(), registrar: (ev, d) => dados.registrar(ev, d) });
+    this.leitor.on("codigo", (c) => this.codigo(c));
+  }
+
+  montarRobo() {
+    if (this.executorFixo) return { executor: this.executorFixo, conferencia: this.conferenciaFixa || conferenciaSimulada };
+    if (this.cfg.robo.modo === "pdv") return { executor: executorPdv(), conferencia: conferenciaPdv(() => this.cfg.pastaPdv) };
+    return { executor: executorSimulado(), conferencia: conferenciaSimulada };
+  }
+
+  iniciar() {
+    this.balanca.iniciar(this.cfg.balanca);
+    const ult = this.fila.itens.filter((i) => i.prato).map((i) => Date.parse(i.prato.em || i.criadoEm)).sort((a, b) => b - a)[0];
+    this.prato.restaurarTrava(ult);
+    if (this.cfg.leitor.modo === "serial") this.leitor.iniciar(this.cfg.leitor);
+    this.atualizarCatalogo().catch(() => {});
+    this.timerCat = setInterval(() => this.atualizarCatalogo().catch(() => {}), ATUALIZAR_CATALOGO_MS);
+    this.timer = setInterval(() => this.tick(), 250);
+    this.balanca.on("leitura", () => this.tick());
+    this.robo.iniciar();
+  }
+
+  parar() {
+    clearInterval(this.timer); clearInterval(this.timerCat);
+    this.balanca.parar(); this.leitor.parar(); this.robo.parar();
+  }
+
+  tick() {
+    const e = this.fluxo.tick();
+    this.emit("estado", e);
+    return e;
+  }
+
+  async atualizarCatalogo() {
+    if (this.lendoCatalogo) return this.lendoCatalogo;
+    this.lendoCatalogo = (async () => {
+      try { this.cat = await this.lerCat(this.cfg.pastaPdv); this.erroCatalogo = null; }
+      catch (e) { this.erroCatalogo = e.message; dados.registrar("catalogo-erro", e.message); }
+      finally { this.lendoCatalogo = null; }
+    })();
+    return this.lendoCatalogo;
+  }
+
+  /** Código lido (teclado ou serial). Produto que não está no catálogo: relê o banco uma vez (pode ser cadastro novo). */
+  async codigo(texto) {
+    const t = String(texto || "").trim();
+    if (!t) return;
+    const c = classificar(t, this.cfg.fluxo);
+    const ehProdutoNovo = this.cat && c?.tipo === "produto" && !this.cat.produtos.has(t);
+    if (ehProdutoNovo && Date.now() - this.cat.lidoEm > 10000) await this.atualizarCatalogo();
+    const e = this.fluxo.codigo(t);
+    this.emit("estado", e);
+    return e;
+  }
+
+  configurar(nova) {
+    const antiga = this.cfg;
+    this.cfg = dados.salvarConfig(nova);
+    this.prato.configurar(this.cfg.prato);
+    this.fluxo.configurar(this.cfg.fluxo);
+    if (JSON.stringify(antiga.balanca) !== JSON.stringify(this.cfg.balanca)) this.balanca.iniciar(this.cfg.balanca);
+    if (JSON.stringify(antiga.leitor) !== JSON.stringify(this.cfg.leitor)) {
+      if (this.cfg.leitor.modo === "serial") this.leitor.iniciar(this.cfg.leitor); else this.leitor.parar();
+    }
+    if (antiga.robo.modo !== this.cfg.robo.modo) this.robo.trocar(this.montarRobo());
+    if (antiga.pastaPdv !== this.cfg.pastaPdv) this.atualizarCatalogo().catch(() => {});
+    return this.cfg;
+  }
+
+  /** Painel do atendente / técnico. */
+  painel() {
+    const kg = this.cfg.produtoKg ? this.cat?.produtos.get(String(this.cfg.produtoKg)) : null;
+    return {
+      quiosque: this.fluxo.estado(),
+      balanca: this.balanca.status(),
+      leitor: this.cfg.leitor.modo === "serial" ? this.leitor.status() : { modo: "teclado" },
+      robo: this.robo.estado(),
+      fila: this.fila.listar({ ativos: true }),
+      historico: this.fila.listar().filter((i) => ["conferido", "descartado"].includes(i.status)).slice(0, 50),
+      contagem: this.fila.contagem(),
+      catalogo: this.cat ? { produtos: this.cat.totalProdutos, codigosBarras: this.cat.codigosBarras, comandas: this.cat.comandas.size, lidoEm: this.cat.lidoEm } : null,
+      erroCatalogo: this.erroCatalogo,
+      produtoKg: kg ? { codigo: kg.codigo, nome: kg.nome, preco: kg.preco, unidade: kg.unidade } : null,
+    };
+  }
+}

@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:; font-src 'self'">
+<title>Aliber Autopesagem · Painel</title>
+<style>
+@font-face{font-family:Poppins;font-weight:600;src:url(fontes/poppins-latin-600-normal.woff2) format("woff2")}
+@font-face{font-family:Poppins;font-weight:700;src:url(fontes/poppins-latin-700-normal.woff2) format("woff2")}
+:root{--azul:#1b52a4;--escuro:#0f2a55;--fundo:#f3f5f9;--linha:#dfe4ec;--mut:#66748a;--ok:#16a36a;--aviso:#c98a10;--erro:#d6404c}
+*{box-sizing:border-box}
+body{margin:0;font-family:Poppins,"Segoe UI",system-ui,sans-serif;font-size:14px;background:var(--fundo);color:#1d2533;display:grid;grid-template-columns:210px 1fr;height:100vh}
+nav{background:var(--escuro);color:#fff;padding:18px 12px;display:flex;flex-direction:column;gap:4px}
+nav .marca{font-weight:700;font-size:18px;margin:0 8px 18px}.marca .a{color:#f2606b}.marca .b{color:#8fb4f5}
+nav button{all:unset;cursor:pointer;padding:10px 12px;border-radius:10px;color:#c9d6ee;font-weight:600}
+nav button.on,nav button:hover{background:#1d3f78;color:#fff}
+nav .rodape{margin-top:auto;font-size:12px;color:#8fa3c7;padding:0 8px}
+main{overflow:auto;padding:22px 28px}
+h1{font-size:20px;margin:0 0 14px}h2{font-size:15px;margin:22px 0 10px}
+.cartoes{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin-bottom:14px}
+.cartao{background:#fff;border:1px solid var(--linha);border-radius:14px;padding:12px 14px}
+.cartao b{display:block;font-size:12px;color:var(--mut);font-weight:600;margin-bottom:4px}
+.cartao span{font-weight:700}
+.ok{color:var(--ok)}.aviso{color:var(--aviso)}.erro{color:var(--erro)}
+table{width:100%;border-collapse:collapse;background:#fff;border:1px solid var(--linha);border-radius:14px;overflow:hidden}
+th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--linha);vertical-align:top}
+th{font-size:12px;color:var(--mut);background:#fafbfd}
+td small{color:var(--mut)}
+.tag{display:inline-block;padding:2px 8px;border-radius:99px;font-size:12px;font-weight:700;background:#eef2f8}
+.tag.aguardando,.tag.lancando{background:#e7effc;color:var(--azul)}.tag.conferido{background:#e3f6ee;color:var(--ok)}
+.tag.erro,.tag.duvida{background:#fde8ea;color:var(--erro)}.tag.pendente{background:#fdf3de;color:var(--aviso)}
+button.b{border:1px solid var(--linha);background:#fff;border-radius:9px;padding:6px 11px;font:inherit;font-weight:600;cursor:pointer}
+button.b.pri{background:var(--azul);border-color:var(--azul);color:#fff}button.b.per{color:var(--erro)}
+input,select{font:inherit;padding:7px 9px;border:1px solid var(--linha);border-radius:9px;background:#fff}
+input.n{width:90px}
+.faixa{padding:10px 14px;border-radius:12px;margin-bottom:12px;font-weight:600}
+.faixa.erro{background:#fde8ea}.faixa.aviso{background:#fdf3de}
+.form{display:grid;grid-template-columns:240px 1fr;gap:10px 14px;align-items:center;background:#fff;border:1px solid var(--linha);border-radius:14px;padding:16px;max-width:900px}
+.form label{color:var(--mut);font-weight:600}
+.form .linha{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.vazio{color:var(--mut);padding:14px}
+pre{background:#0f1a2b;color:#cfe0ff;padding:12px;border-radius:10px;white-space:pre-wrap;font-size:12px}
+.oculto{display:none}
+</style>
+</head>
+<body>
+<nav>
+  <div class="marca"><span class="a">Aliber</span> <span class="b">Autopesagem</span></div>
+  <button data-aba="pedidos" class="on">Pedidos</button>
+  <button data-aba="historico">Histórico</button>
+  <button data-aba="teste">Teste</button>
+  <button data-aba="tecnico">Técnico</button>
+  <div class="rodape"><button class="b" id="abrir-quiosque" style="all:unset;cursor:pointer;color:#c9d6ee">Abrir quiosque</button><br><span id="versao"></span></div>
+</nav>
+<main>
+  <section id="aba-pedidos">
+    <h1>Pedidos</h1>
+    <div id="faixas"></div>
+    <div class="cartoes" id="cartoes"></div>
+    <h2>Pratos pendentes (sem comanda)</h2>
+    <div id="pendentes"></div>
+    <h2>Fila do robô</h2>
+    <div id="fila"></div>
+  </section>
+
+  <section id="aba-historico" class="oculto">
+    <h1>Histórico (lançados)</h1>
+    <div id="historico"></div>
+  </section>
+
+  <section id="aba-teste" class="oculto">
+    <h1>Teste</h1>
+    <p>Simula o leitor e a balança, para treinar e conferir sem cliente. O peso simulado só funciona com a balança em "Simulador" (Técnico).</p>
+    <div class="form">
+      <label>Bipar um código</label><div class="linha"><input id="t-codigo" placeholder="comanda ou código de barras"><button class="b pri" id="t-bipar">Bipar</button></div>
+      <label>Peso simulado (kg)</label><div class="linha"><input id="t-peso" class="n" value="0.450"><button class="b" id="t-pesar">Colocar prato</button><button class="b" id="t-tirar">Retirar prato</button></div>
+      <label>Balança</label><div class="linha"><button class="b" id="t-diag">Ver o que chega da balança</button><button class="b" id="t-liberar">Liberar balança</button></div>
+    </div>
+    <pre id="t-saida" class="oculto"></pre>
+  </section>
+
+  <section id="aba-tecnico" class="oculto">
+    <h1>Técnico</h1>
+    <div id="tec-login" class="form">
+      <label>Senha do técnico</label><div class="linha"><input type="password" id="tec-senha"><button class="b pri" id="tec-entrar">Entrar</button></div>
+    </div>
+    <div id="tec-area" class="oculto">
+      <h2>PDV+</h2>
+      <div class="form">
+        <label>Pasta do PDV+</label><div class="linha"><input id="c-pastaPdv" style="width:340px"><button class="b" id="c-procurar">Procurar</button><button class="b" id="c-escolher">Escolher…</button></div>
+        <label>Código do produto do self-service (kg)</label><div class="linha"><input id="c-produtoKg" class="n"><span id="c-produtoKg-nome"></span></div>
+        <label>Mostrar valores no quiosque</label><div class="linha"><input type="checkbox" id="c-mostrarValor"></div>
+        <label>Robô</label><div class="linha"><select id="c-robo"><option value="simulacao">Simulação (não lança no PDV+)</option><option value="pdv">PDV+ (tela Comandas)</option></select></div>
+      </div>
+      <h2>Balança</h2>
+      <div class="form">
+        <label>Origem</label><div class="linha"><select id="c-b-origem"><option value="serial">Porta serial (COM)</option><option value="simulador">Simulador</option></select></div>
+        <label>Porta</label><div class="linha"><select id="c-b-porta"></select><button class="b" id="c-b-portas">Atualizar lista</button><button class="b" id="c-b-detectar">Detectar velocidade</button></div>
+        <label>Velocidade (baud)</label><div class="linha"><select id="c-b-baud"><option>2400</option><option>4800</option><option>9600</option><option>19200</option></select></div>
+        <label>Peso mínimo (g) / tara do prato (g)</label><div class="linha"><input id="c-p-minimoGramas" class="n"> <input id="c-p-taraGramas" class="n"></div>
+        <label>Estabilidade (ms) / tolerância (g)</label><div class="linha"><input id="c-p-estabilidadeMs" class="n"> <input id="c-p-toleranciaGramas" class="n"></div>
+      </div>
+      <h2>Quiosque e leitor</h2>
+      <div class="form">
+        <label>Voltar ao início sem atividade (s)</label><div class="linha"><input id="c-f-inatividadeS" class="n"></div>
+        <label>Comanda: até quantos dígitos</label><div class="linha"><input id="c-f-comandaMaxDigitos" class="n"> <span>ou prefixo</span> <input id="c-f-comandaPrefixo" class="n"></div>
+        <label>Leitor de código</label><div class="linha"><select id="c-l-modo"><option value="teclado">Teclado (padrão do leitor)</option><option value="serial">Serial / COM virtual (recomendado)</option></select> <input id="c-l-porta" class="n" placeholder="COM3"></div>
+      </div>
+      <p><button class="b pri" id="c-salvar">Salvar configurações</button> <span id="c-msg"></span></p>
+      <h2>Versão</h2>
+      <div id="versoes" class="form" style="display:block"></div>
+    </div>
+  </section>
+</main>
+<script src="painel.js"></script>
+</body>
+</html>

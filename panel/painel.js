@@ -1,0 +1,156 @@
+"use strict";
+// Painel do atendente e do técnico.
+const $ = (s) => document.querySelector(s);
+const A = window.aliber;
+const esc = (t) => String(t ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const brl = (v) => Number(v || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+const kg = (v) => Number(v || 0).toFixed(3).replace(".", ",");
+const hora = (iso) => (iso ? new Date(iso).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "");
+const NOMES = { aguardando: "Aguardando", lancando: "Lançando", conferido: "Lançado", erro: "Erro", duvida: "Conferir", pendente: "Sem comanda", descartado: "Descartado" };
+let chave = null;
+
+// abas
+document.querySelectorAll("nav [data-aba]").forEach((b) => b.addEventListener("click", () => {
+  document.querySelectorAll("nav [data-aba]").forEach((x) => x.classList.toggle("on", x === b));
+  document.querySelectorAll("main > section").forEach((s) => s.classList.toggle("oculto", s.id !== "aba-" + b.dataset.aba));
+}));
+$("#abrir-quiosque").addEventListener("click", () => A.abrirQuiosque());
+
+function itensTxt(p) {
+  const l = [];
+  if (p.prato) l.push(`Prato ${kg(p.prato.liquidoKg)} kg (${brl(p.prato.valor)})`);
+  for (const b of p.bebidas || []) l.push(`${b.qtd}x ${esc(b.nome)}`);
+  return l.join("<br>") || "-";
+}
+
+async function agir(fn) { try { await fn(); } catch (e) { alert(e.message); } atualizar(); }
+
+function desenhar(s) {
+  // faixas de alerta
+  const f = [];
+  if (s.robo.pausado) f.push(`<div class="faixa erro">Robô parado: ${esc(s.robo.pausado)} <button class="b" data-a="retomar">Liberar robô</button></div>`);
+  if (s.erroCatalogo) f.push(`<div class="faixa erro">${esc(s.erroCatalogo)}</div>`);
+  if (!s.produtoKg) f.push(`<div class="faixa aviso">O produto do self-service não está configurado (Técnico) ou não foi encontrado no PDV+. O quiosque não pesa sem ele.</div>`);
+  if (s.robo.modo === "simulacao") f.push(`<div class="faixa aviso">Robô em SIMULAÇÃO: os pedidos não vão para o PDV+.</div>`);
+  if (s.catalogo && !s.catalogo.codigosBarras) f.push(`<div class="faixa aviso">Nenhum produto tem código de barras cadastrado no PDV+. Cadastre o código das bebidas para o cliente bipar.</div>`);
+  $("#faixas").innerHTML = f.join("");
+
+  const b = s.balanca;
+  const balTxt = b.estado === "ok" ? `${kg(b.kg)} kg` : b.semLeitura ? "vazia" : b.estado;
+  const c = s.contagem;
+  $("#cartoes").innerHTML = [
+    ["Quiosque", esc(s.quiosque.frase)],
+    ["Balança", `<span class="${["erro", "sem-resposta", "desconectada"].includes(b.estado) ? "erro" : "ok"}">${esc(balTxt)}</span>`],
+    ["Robô", s.robo.pausado ? `<span class="erro">parado</span>` : s.robo.ocupado ? "lançando…" : `<span class="ok">pronto</span> <small>(${esc(s.robo.modo)})</small>`],
+    ["Na fila", `${(c.aguardando || 0) + (c.lancando || 0)}`],
+    ["Para conferir", `<span class="${(c.erro || 0) + (c.duvida || 0) ? "erro" : ""}">${(c.erro || 0) + (c.duvida || 0)}</span>`],
+    ["Self-service", s.produtoKg ? `${esc(s.produtoKg.nome)} · ${brl(s.produtoKg.preco)}/kg` : `<span class="erro">não configurado</span>`],
+  ].map(([t, v]) => `<div class="cartao"><b>${t}</b><span>${v}</span></div>`).join("");
+
+  const pend = s.fila.filter((i) => i.status === "pendente");
+  $("#pendentes").innerHTML = pend.length ? `<table><tr><th>Quando</th><th>Itens</th><th>Comanda</th></tr>${pend.map((i) => `
+    <tr><td>${hora(i.criadoEm)}</td><td>${itensTxt(i)}</td>
+    <td><input class="n" data-cmd="${i.id}" placeholder="nº"> <button class="b pri" data-a="resolver" data-id="${i.id}">Lançar</button>
+    <button class="b per" data-a="descartar" data-id="${i.id}">Descartar</button></td></tr>`).join("")}</table>` : `<div class="vazio">Nenhum prato pendente.</div>`;
+
+  const fila = s.fila.filter((i) => i.status !== "pendente");
+  $("#fila").innerHTML = fila.length ? `<table><tr><th>Quando</th><th>Comanda</th><th>Itens</th><th>Situação</th><th></th></tr>${fila.map((i) => `
+    <tr><td>${hora(i.criadoEm)}</td><td><b>${esc(i.comanda)}</b></td><td>${itensTxt(i)}</td>
+    <td><span class="tag ${i.status}">${NOMES[i.status] || i.status}</span>${i.erro ? `<br><small>${esc(i.erro)}</small>` : ""}</td>
+    <td>${["erro", "duvida"].includes(i.status) ? `<button class="b" data-a="repetir" data-id="${i.id}">Lançar de novo</button> <button class="b" data-a="confirmar" data-id="${i.id}">Já está no PDV+</button> <button class="b per" data-a="descartar" data-id="${i.id}">Descartar</button>` : ""}</td></tr>`).join("")}</table>` : `<div class="vazio">Fila vazia.</div>`;
+
+  $("#historico").innerHTML = s.historico.length ? `<table><tr><th>Quando</th><th>Comanda</th><th>Itens</th><th>Situação</th></tr>${s.historico.map((i) => `
+    <tr><td>${hora(i.atualizadoEm)}</td><td>${esc(i.comanda ?? "-")}</td><td>${itensTxt(i)}</td><td><span class="tag ${i.status}">${NOMES[i.status]}</span>${i.conferidoPor ? " <small>(atendente)</small>" : ""}</td></tr>`).join("")}</table>` : `<div class="vazio">Nada ainda.</div>`;
+}
+
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-a]");
+  if (!b) return;
+  const id = b.dataset.id;
+  const a = b.dataset.a;
+  if (a === "retomar") agir(() => A.retomarRobo());
+  if (a === "resolver") agir(() => A.resolver(id, document.querySelector(`[data-cmd="${id}"]`).value));
+  if (a === "repetir" && confirm("Confira no PDV+ se os itens NÃO estão na comanda. Lançar de novo?")) agir(() => A.repetir(id));
+  if (a === "confirmar") agir(() => A.confirmar(id));
+  if (a === "descartar" && confirm("Descartar este pedido? Ele não será lançado.")) agir(() => A.descartar(id, "descartado pelo atendente"));
+});
+
+async function atualizar() { try { desenhar(await A.painel()); } catch (e) { console.error(e); } }
+setInterval(atualizar, 1500);
+atualizar();
+A.info().then((i) => { $("#versao").textContent = "Versão " + i.versao; });
+
+/* ---------- teste ---------- */
+const saida = (t) => { const p = $("#t-saida"); p.classList.remove("oculto"); p.textContent = t; };
+$("#t-bipar").addEventListener("click", () => agir(async () => { await A.testeCodigo($("#t-codigo").value); $("#t-codigo").value = ""; }));
+$("#t-pesar").addEventListener("click", () => agir(() => A.testePeso(parseFloat($("#t-peso").value.replace(",", ".")))));
+$("#t-tirar").addEventListener("click", () => agir(() => A.testePeso(0)));
+$("#t-liberar").addEventListener("click", () => agir(() => A.liberarBalanca()));
+$("#t-diag").addEventListener("click", async () => { const d = await A.diagnosticoBalanca(); saida(JSON.stringify(d, null, 2)); });
+
+/* ---------- técnico ---------- */
+const CAMPOS = [
+  ["c-pastaPdv", "pastaPdv"], ["c-produtoKg", "produtoKg"], ["c-mostrarValor", "mostrarValor", "bool"], ["c-robo", "robo.modo"],
+  ["c-b-origem", "balanca.origem"], ["c-b-porta", "balanca.porta"], ["c-b-baud", "balanca.baud", "num"],
+  ["c-p-minimoGramas", "prato.minimoGramas", "num"], ["c-p-taraGramas", "prato.taraGramas", "num"],
+  ["c-p-estabilidadeMs", "prato.estabilidadeMs", "num"], ["c-p-toleranciaGramas", "prato.toleranciaGramas", "num"],
+  ["c-f-inatividadeS", "fluxo.inatividadeS", "num"], ["c-f-comandaMaxDigitos", "fluxo.comandaMaxDigitos", "num"], ["c-f-comandaPrefixo", "fluxo.comandaPrefixo"],
+  ["c-l-modo", "leitor.modo"], ["c-l-porta", "leitor.porta"],
+];
+const pegar = (o, k) => k.split(".").reduce((x, p) => x?.[p], o);
+function colocar(o, k, v) { const ps = k.split("."); let x = o; while (ps.length > 1) { const p = ps.shift(); x = x[p] = x[p] || {}; } x[ps[0]] = v; }
+
+async function portas(atual) {
+  const l = await A.portas(chave).catch(() => []);
+  const opts = l.map((p) => `<option value="${esc(p.porta)}">${esc(p.nome)}</option>`);
+  if (atual && !l.some((p) => p.porta === atual)) opts.unshift(`<option value="${esc(atual)}">${esc(atual)}</option>`);
+  $("#c-b-porta").innerHTML = opts.join("") || `<option value="COM1">COM1</option>`;
+  $("#c-b-porta").value = atual || "COM1";
+}
+
+async function carregarConfig() {
+  const c = await A.config(chave);
+  for (const [id, k, t] of CAMPOS) { const el = $("#" + id); if (t === "bool") el.checked = !!pegar(c, k); else if (id !== "c-b-porta") el.value = pegar(c, k) ?? ""; }
+  await portas(c.balanca.porta);
+  carregarVersoes();
+}
+
+$("#tec-entrar").addEventListener("click", async () => {
+  try { chave = await A.entrarTecnico($("#tec-senha").value); $("#tec-login").classList.add("oculto"); $("#tec-area").classList.remove("oculto"); await carregarConfig(); }
+  catch (e) { alert(e.message); }
+});
+$("#tec-senha").addEventListener("keydown", (e) => { if (e.key === "Enter") $("#tec-entrar").click(); });
+$("#c-b-portas").addEventListener("click", () => portas($("#c-b-porta").value));
+$("#c-b-detectar").addEventListener("click", async () => {
+  $("#c-msg").textContent = "Procurando a balança…";
+  try { const r = await A.detectarBalanca(chave, $("#c-b-porta").value); $("#c-msg").textContent = r.ok ? `Balança respondeu em ${r.baud}.` : r.motivo; if (r.ok) $("#c-b-baud").value = String(r.baud); }
+  catch (e) { $("#c-msg").textContent = e.message; }
+});
+$("#c-procurar").addEventListener("click", async () => {
+  try { const l = await A.procurarPdv(chave); if (l.length) $("#c-pastaPdv").value = l[0]; alert(l.length ? "Encontrado: " + l.join(", ") : "Não encontrei o banco do PDV+ neste computador."); }
+  catch (e) { alert(e.message); }
+});
+$("#c-escolher").addEventListener("click", async () => { const p = await A.escolherPasta(chave, $("#c-pastaPdv").value).catch(() => null); if (p) $("#c-pastaPdv").value = p; });
+$("#c-salvar").addEventListener("click", async () => {
+  const c = {};
+  for (const [id, k, t] of CAMPOS) { const el = $("#" + id); colocar(c, k, t === "bool" ? el.checked : t === "num" ? Number(String(el.value).replace(",", ".")) || 0 : el.value.trim()); }
+  try { await A.salvarConfig(chave, c); $("#c-msg").textContent = "Salvo."; await A.atualizarCatalogo(); atualizar(); }
+  catch (e) { $("#c-msg").textContent = e.message; }
+});
+
+async function carregarVersoes() {
+  const el = $("#versoes");
+  el.innerHTML = "Buscando versões…";
+  try {
+    const { atual, versoes } = await A.versoes(chave);
+    el.innerHTML = `<p>Instalada: <b>${esc(atual)}</b></p>` + (versoes.length ? `<table><tr><th>Versão</th><th>Data</th><th>Notas</th><th></th></tr>${versoes.map((v) => `
+      <tr><td><b>${esc(v.versao)}</b>${v.instalada ? " <small>(instalada)</small>" : ""}</td><td>${hora(v.data)}</td><td><small>${esc(v.notas).slice(0, 300)}</small></td>
+      <td>${v.instalada ? "" : `<button class="b" data-v="${esc(v.versao)}">${v.maisAntiga ? "Voltar para esta" : "Instalar"}</button>`}</td></tr>`).join("")}</table>` : "<p>Nenhuma versão publicada ainda.</p>");
+  } catch (e) { el.innerHTML = `<p class="erro">${esc(e.message)}</p>`; }
+}
+$("#versoes").addEventListener("click", async (e) => {
+  const v = e.target.closest("[data-v]")?.dataset.v;
+  if (!v || !confirm(`Instalar a versão ${v}? O programa fecha e abre de novo.`)) return;
+  try { await A.instalarVersao(chave, v); } catch (er) { alert(er.message); }
+});
+A.aoMudarAtualizacao((s) => { $("#c-msg").textContent = s.estado === "baixando" ? `Baixando ${s.pct}%…` : s.estado === "erro" ? s.erro : s.estado; });

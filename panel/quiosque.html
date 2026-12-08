@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'">
+<title>Aliber Autopesagem</title>
+<style>
+@font-face{font-family:Poppins;font-weight:600;src:url(fontes/poppins-latin-600-normal.woff2) format("woff2")}
+@font-face{font-family:Poppins;font-weight:700;src:url(fontes/poppins-latin-700-normal.woff2) format("woff2")}
+@font-face{font-family:Poppins;font-weight:800;src:url(fontes/poppins-latin-800-normal.woff2) format("woff2")}
+/* Um passo por vez, em letras enormes; legível a 2-3 m. O peso fica embaixo, menor. */
+:root{--bg:#0f2a55;--fg:#f4f7fb;--mut:#9aabc6;--linha:#2b4a7d;--azul:#8fb4f5;--vermelho:#f2606b;--ok:#3ccf8e;--aviso:#f5b84a;--erro:#f2606b;color-scheme:dark}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font-family:Poppins,"Segoe UI",system-ui,sans-serif;overflow:hidden;user-select:none;cursor:none}
+.k{height:100%;display:grid;grid-template-rows:auto 1fr auto;padding:2.5vh 4vw 3vh}
+.topo{display:flex;justify-content:space-between;align-items:center;font-size:clamp(15px,2.2vh,24px);color:var(--mut)}
+.marca{font-weight:800;font-size:1.2em}.marca .a{color:var(--vermelho)}.marca .b{color:var(--azul)}
+.tempo{font-variant-numeric:tabular-nums;opacity:0;transition:opacity .3s}.tempo.on{opacity:1}
+.palco{display:grid;grid-template-columns:1fr auto;gap:4vw;align-items:center;min-height:0}
+.centro{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:3vh;min-width:0}
+.frase{font-size:min(8.5vw,13vh);font-weight:800;line-height:1.04;letter-spacing:-.02em;max-width:100%;transition:color .3s}
+.frase.ok{color:var(--ok)}.frase.aviso{color:var(--aviso)}.frase.erro{color:var(--erro)}
+.detalhe{font-size:clamp(18px,3.6vh,38px);color:var(--mut);font-weight:600;max-width:70vw;min-height:1.3em}
+.barra{width:min(55vw,700px);height:clamp(10px,1.6vh,16px);border-radius:99px;background:#16233a;overflow:hidden;visibility:hidden}
+.barra.on{visibility:visible}
+.barra div{height:100%;width:0;background:var(--azul);border-radius:99px;transition:width .3s linear}
+.comanda{font-size:clamp(26px,6vh,64px);font-weight:800;border-radius:999px;padding:.12em .9em;background:#0f3d2b;color:var(--ok);display:none}
+.pedido{min-width:min(30vw,460px);max-width:34vw;background:#0b2147;border:2px solid var(--linha);border-radius:24px;padding:2.4vh 1.8vw;display:none;font-size:clamp(16px,2.6vh,28px)}
+.pedido.on{display:block}
+.pedido h2{margin:0 0 1.2vh;font-size:.8em;letter-spacing:.14em;text-transform:uppercase;color:var(--azul)}
+.pedido .l{display:flex;justify-content:space-between;gap:1em;padding:.5vh 0;border-bottom:1px solid #1d3a68}
+.pedido .l span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pedido .l span:last-child{font-variant-numeric:tabular-nums;font-weight:700}
+.pedido .t{display:flex;justify-content:space-between;margin-top:1.4vh;font-weight:800;font-size:1.25em}
+.base{display:flex;justify-content:center;align-items:baseline;gap:2.5vw;flex-wrap:wrap}
+.peso{font-variant-numeric:tabular-nums;font-weight:800;font-size:clamp(40px,9vh,104px);letter-spacing:-.02em;transition:color .3s,opacity .3s}
+.peso small{font-size:.45em;color:var(--mut);margin-left:.15em}
+.peso.apagado{opacity:.25}.peso.ok{color:var(--ok)}
+.valor{font-variant-numeric:tabular-nums;font-weight:800;font-size:clamp(28px,6vh,70px);display:none}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div class="k">
+  <div class="topo"><span class="marca"><span class="a">Aliber</span> <span class="b">Autopesagem</span></span><span class="tempo" id="tempo"></span><span id="relogio"></span></div>
+  <div class="palco">
+    <div class="centro" aria-live="polite">
+      <div class="frase" id="frase">Conectando…</div>
+      <div class="comanda" id="comanda"></div>
+      <div class="barra" id="barra"><div id="barra-in"></div></div>
+      <div class="detalhe" id="detalhe"></div>
+    </div>
+    <div class="pedido" id="pedido"><h2>Seu pedido</h2><div id="linhas"></div><div class="t"><span>Total</span><span id="total"></span></div></div>
+  </div>
+  <div class="base"><div class="peso apagado" id="peso">0,000<small>kg</small></div><div class="valor" id="valor"></div></div>
+</div>
+<script>
+"use strict";
+const $ = (s) => document.querySelector(s);
+const kgTxt = (v) => Number(v || 0).toFixed(3).replace(".", ",");
+const brl = (v) => Number(v || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+const esc = (t) => String(t ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+function desenhar(e) {
+  const f = $("#frase");
+  f.textContent = e.frase || "";
+  f.className = "frase " + (e.cor || "");
+  $("#detalhe").textContent = e.detalhe || "";
+  const c = $("#comanda");
+  c.style.display = e.comanda ? "block" : "none";
+  c.textContent = e.comanda ? "Comanda " + e.comanda : "";
+  const b = $("#barra");
+  b.classList.toggle("on", e.progresso != null);
+  $("#barra-in").style.width = Math.round((e.progresso || 0) * 100) + "%";
+  const t = $("#tempo");
+  t.classList.toggle("on", e.restanteS != null && e.restanteS <= 10);
+  t.textContent = e.restanteS != null ? `Voltando ao início em ${e.restanteS} s` : "";
+
+  // peso embaixo: o que está na balança agora (ou o prato registrado)
+  const kg = e.fase === "retire" && e.prato ? e.prato.liquidoKg : e.pesoKg;
+  const p = $("#peso");
+  p.innerHTML = kgTxt(kg) + "<small>kg</small>";
+  p.className = "peso " + (kg ? (e.fase === "retire" ? "ok" : "") : "apagado");
+  const v = $("#valor");
+  const mostrar = e.mostrarValor && e.prato && (e.fase === "retire");
+  v.style.display = mostrar ? "block" : "none";
+  if (mostrar) v.textContent = brl(e.prato.valor);
+
+  // lista do pedido (prato + bebidas)
+  const linhas = [];
+  if (e.prato) linhas.push([`Prato ${kgTxt(e.prato.liquidoKg)} kg`, e.prato.valor]);
+  for (const x of e.bebidas || []) linhas.push([`${x.qtd}x ${x.nome}`, x.preco * x.qtd]);
+  const temPedido = linhas.length && e.fase !== "concluido";
+  $("#pedido").classList.toggle("on", !!temPedido || (e.fase === "concluido" && e.mostrarValor));
+  $("#linhas").innerHTML = linhas.map(([n, val]) => `<div class="l"><span>${esc(n)}</span><span>${e.mostrarValor ? brl(val) : ""}</span></div>`).join("");
+  $("#total").textContent = e.mostrarValor ? brl(e.total) : "";
+}
+
+// Leitor de código no modo teclado: junta as teclas que chegam muito rápido e manda quando vier o Enter.
+// (mesma regra do MontadorTeclado em core/leitor.js: tecla com mais de 60 ms de intervalo = pessoa digitando)
+let buf = "", ultTecla = 0;
+document.addEventListener("keydown", (ev) => {
+  if (ev.ctrlKey && ev.shiftKey && ev.key.toLowerCase() === "p") { ev.preventDefault(); window.aliber.abrirPainel(); return; }
+  if (ev.key === "F11") return;
+  ev.preventDefault();
+  const agora = performance.now();
+  if (ev.key === "Enter" || ev.key === "Tab") { const c = buf; buf = ""; if (c) window.aliber.codigo(c); return; }
+  if (ev.key.length !== 1) return;
+  if (buf && agora - ultTecla > 60) buf = "";
+  buf += ev.key; ultTecla = agora;
+});
+
+setInterval(() => { $("#relogio").textContent = new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }); }, 1000);
+window.aliber.aoMudar(desenhar);
+window.aliber.estadoQuiosque().then(desenhar).catch(() => {});
+setInterval(() => window.aliber.estadoQuiosque().then(desenhar).catch(() => {}), 1000);
+</script>
+</body>
+</html>

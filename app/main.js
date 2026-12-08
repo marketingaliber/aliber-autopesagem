@@ -1,0 +1,168 @@
+// Aliber Autopesagem — processo principal (Electron).
+//
+// Duas janelas:
+//   - QUIOSQUE: tela cheia para o cliente (prato, bebidas, comanda). O leitor de código no modo teclado
+//     "digita" aqui; as teclas são lidas pelo processo principal (o cliente não precisa clicar em nada).
+//   - PAINEL: para o atendente (pedidos, pendentes, robô) e para o técnico (configurações, versão, com senha).
+//     Abre pelo ícone perto do relógio ou com Ctrl+Shift+P no quiosque.
+import { app, BrowserWindow, ipcMain, dialog, shell, Menu, Tray, net, screen } from "electron";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import electronUpdater from "electron-updater";
+import { Servico } from "../core/servico.js";
+import { listarPortas, detectar } from "../core/balanca.js";
+import { procurarBancos } from "../core/pdv.js";
+import { entrar as entrarTecnico, conferir as conferirTecnico } from "../core/tecnico.js";
+import { listarVersoes, urlDaVersao } from "../core/versoes.js";
+
+const { autoUpdater } = electronUpdater;
+const here = path.dirname(fileURLToPath(import.meta.url));
+const ICONE = path.join(here, "assets", "icon.png");
+app.setAppUserModelId("br.com.aliber.autopesagem");
+if (!app.requestSingleInstanceLock()) app.quit();
+
+let quiosque = null, painel = null, tray = null, srv = null;
+
+/* ---------- troca de versão (área do técnico), igual ao Aliber Print ---------- */
+const atualizacao = {
+  estado: { estado: "parado" },
+  set(e) { this.estado = { ...this.estado, ...e }; painel?.webContents.send("atualizacao", this.estado); },
+  instalarVersao(versao) {
+    if (!app.isPackaged) throw new Error("A troca de versão só funciona no Aliber Autopesagem instalado.");
+    if (["baixando", "verificando", "instalando"].includes(this.estado.estado)) throw new Error("Já existe uma instalação em andamento.");
+    this.set({ estado: "verificando", versao, pct: 0, erro: null });
+    autoUpdater.autoDownload = false;
+    autoUpdater.autoInstallOnAppQuit = false;
+    autoUpdater.allowDowngrade = true;
+    autoUpdater.setFeedURL({ provider: "generic", url: urlDaVersao(versao) });
+    autoUpdater.checkForUpdates().catch((e) => this.set({ estado: "erro", erro: String(e?.message || e).split("\n")[0] }));
+  },
+};
+function prepararAtualizacao() {
+  autoUpdater.logger = null;
+  const erro = (e) => atualizacao.set({ estado: "erro", erro: String(e?.message || e).split("\n")[0] });
+  autoUpdater.on("update-available", () => { atualizacao.set({ estado: "baixando", pct: 0 }); autoUpdater.downloadUpdate().catch(erro); });
+  autoUpdater.on("update-not-available", () => atualizacao.set({ estado: "erro", erro: "Essa já é a versão instalada." }));
+  autoUpdater.on("download-progress", (p) => atualizacao.set({ estado: "baixando", pct: Math.round(p.percent) }));
+  autoUpdater.on("update-downloaded", () => {
+    atualizacao.set({ estado: "instalando", pct: 100 });
+    setTimeout(() => { try { srv?.parar(); } catch {} autoUpdater.quitAndInstall(true, true); }, 1500);
+  });
+  autoUpdater.on("error", erro);
+}
+
+const webPrefs = { preload: path.join(here, "preload.cjs"), contextIsolation: true, nodeIntegration: false, sandbox: true };
+
+function abrirQuiosque() {
+  if (quiosque && !quiosque.isDestroyed()) { quiosque.show(); quiosque.focus(); return; }
+  const d = screen.getPrimaryDisplay();
+  quiosque = new BrowserWindow({
+    x: d.bounds.x, y: d.bounds.y, width: d.bounds.width, height: d.bounds.height,
+    fullscreen: !process.env.ALIBER_DEV, autoHideMenuBar: true, title: "Aliber Autopesagem",
+    icon: ICONE, backgroundColor: "#0f2a55", webPreferences: webPrefs,
+  });
+  quiosque.setMenuBarVisibility(false);
+  quiosque.loadFile(path.join(here, "..", "panel", "quiosque.html"));
+  // F11 alterna tela cheia. As teclas do leitor (modo teclado) são lidas na própria tela (quiosque.html).
+  quiosque.webContents.on("before-input-event", (_e, i) => {
+    if (i.type === "keyDown" && i.key === "F11") quiosque.setFullScreen(!quiosque.isFullScreen());
+  });
+  quiosque.on("closed", () => { quiosque = null; });
+}
+
+function abrirPainel() {
+  if (painel && !painel.isDestroyed()) { painel.show(); painel.focus(); return; }
+  painel = new BrowserWindow({
+    width: 1200, height: 800, minWidth: 900, minHeight: 600, title: "Aliber Autopesagem · Painel",
+    icon: ICONE, backgroundColor: "#f3f5f9", webPreferences: webPrefs, show: false,
+  });
+  painel.setMenuBarVisibility(false);
+  painel.once("ready-to-show", () => painel.show());
+  painel.loadFile(path.join(here, "..", "panel", "painel.html"));
+  painel.on("closed", () => { painel = null; });
+}
+
+function canal(nome, fn) {
+  ipcMain.handle(nome, async (_e, ...args) => {
+    try { return { ok: true, valor: await fn(...args) }; }
+    catch (e) { console.error(`[${nome}]`, e); return { ok: false, erro: String(e?.message || e) }; }
+  });
+}
+
+app.on("second-instance", () => abrirPainel());
+
+app.whenReady().then(() => {
+  Menu.setApplicationMenu(null);
+  prepararAtualizacao();
+  srv = new Servico({ pasta: process.env.ALIBER_DADOS || path.join(app.getPath("appData"), "Aliber Autopesagem") });
+
+  // estado do quiosque: manda no máximo 5 vezes por segundo
+  let ultimoEnvio = 0, pendente = null;
+  srv.on("estado", (e) => {
+    pendente = e;
+    const agora = Date.now();
+    if (agora - ultimoEnvio < 200) return;
+    ultimoEnvio = agora;
+    quiosque?.webContents.send("estado", { ...pendente, mostrarValor: srv.cfg.mostrarValor });
+  });
+
+  canal("app:info", () => ({ versao: app.getVersion(), instalado: app.isPackaged, plataforma: process.platform }));
+  canal("quiosque:estado", () => ({ ...srv.fluxo.estado(), mostrarValor: srv.cfg.mostrarValor }));
+  canal("painel:estado", () => srv.painel());
+  canal("painel:abrirQuiosque", () => abrirQuiosque());
+  canal("quiosque:abrirPainel", () => abrirPainel());
+  canal("quiosque:codigo", (c) => { srv.codigo(String(c || "").slice(0, 64)); return true; });
+  canal("fila:resolver", (id, comanda) => srv.fila.resolverPendente(id, comanda));
+  canal("fila:repetir", (id) => srv.fila.repetir(id));
+  canal("fila:confirmar", (id) => srv.fila.confirmarManual(id));
+  canal("fila:descartar", (id, motivo) => srv.fila.descartar(id, motivo));
+  canal("robo:pausar", () => srv.robo.pausar("Pausado pelo atendente"));
+  canal("robo:retomar", () => srv.robo.retomar());
+  canal("balanca:liberar", () => srv.prato.liberar());
+  canal("teste:codigo", (c) => srv.codigo(c));
+  canal("teste:peso", (kg) => srv.balanca.simular(kg));
+  canal("catalogo:atualizar", () => srv.atualizarCatalogo().then(() => srv.painel().catalogo));
+
+  // técnico (senha)
+  canal("tecnico:entrar", (senha) => entrarTecnico(senha));
+  canal("config:ler", (chave) => { conferirTecnico(chave); return srv.cfg; });
+  canal("config:salvar", (chave, c) => { conferirTecnico(chave); return srv.configurar(c); });
+  canal("balanca:portas", (chave) => { conferirTecnico(chave); return listarPortas(); });
+  canal("balanca:detectar", (chave, porta) => { conferirTecnico(chave); return detectar(porta); });
+  canal("balanca:diagnostico", () => srv.balanca.diagnostico());
+  canal("pdv:procurar", (chave) => { conferirTecnico(chave); return procurarBancos(); });
+  canal("pasta:escolher", async (chave, atual) => {
+    conferirTecnico(chave);
+    const r = await dialog.showOpenDialog(painel, { title: "Pasta do PDV+", defaultPath: atual || "C:\\", properties: ["openDirectory"] });
+    return r.canceled ? null : r.filePaths[0];
+  });
+  canal("pasta:abrirDados", () => shell.openPath(srv.fila.arquivo.replace(/fila\.json$/, "")));
+  canal("versoes:listar", async (chave) => {
+    conferirTecnico(chave);
+    return { atual: app.getVersion(), versoes: await listarVersoes(app.getVersion(), (u, o) => net.fetch(u, o)) };
+  });
+  canal("versoes:instalar", (chave, versao) => {
+    conferirTecnico(chave);
+    if (!/^\d+\.\d+\.\d+$/.test(String(versao))) throw new Error("Versão inválida.");
+    atualizacao.instalarVersao(String(versao));
+    return true;
+  });
+  canal("versoes:estado", () => atualizacao.estado);
+
+  srv.iniciar();
+
+  tray = new Tray(ICONE);
+  tray.setToolTip("Aliber Autopesagem");
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: "Abrir painel", click: () => abrirPainel() },
+    { label: "Abrir quiosque", click: () => abrirQuiosque() },
+    { type: "separator" },
+    { label: "Sair", click: () => app.quit() },
+  ]));
+  tray.on("click", () => abrirPainel());
+
+  abrirQuiosque();
+});
+
+app.on("before-quit", () => { try { srv?.parar(); } catch {} });
+app.on("window-all-closed", (e) => { /* continua na bandeja: o robô e a fila seguem trabalhando */ });

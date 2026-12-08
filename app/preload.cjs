@@ -1,0 +1,42 @@
+// Ponte segura entre as telas e o processo principal.
+const { contextBridge, ipcRenderer } = require("electron");
+const chamar = async (canal, ...args) => {
+  const r = await ipcRenderer.invoke(canal, ...args);
+  if (!r.ok) throw new Error(r.erro);
+  return r.valor;
+};
+contextBridge.exposeInMainWorld("aliber", {
+  info: () => chamar("app:info"),
+  // quiosque
+  estadoQuiosque: () => chamar("quiosque:estado"),
+  aoMudar: (fn) => ipcRenderer.on("estado", (_e, estado) => fn(estado)),
+  codigo: (c) => chamar("quiosque:codigo", c),
+  abrirPainel: () => chamar("quiosque:abrirPainel"),
+  // painel do atendente
+  painel: () => chamar("painel:estado"),
+  abrirQuiosque: () => chamar("painel:abrirQuiosque"),
+  resolver: (id, comanda) => chamar("fila:resolver", id, comanda),
+  repetir: (id) => chamar("fila:repetir", id),
+  confirmar: (id) => chamar("fila:confirmar", id),
+  descartar: (id, motivo) => chamar("fila:descartar", id, motivo),
+  pausarRobo: () => chamar("robo:pausar"),
+  retomarRobo: () => chamar("robo:retomar"),
+  liberarBalanca: () => chamar("balanca:liberar"),
+  testeCodigo: (c) => chamar("teste:codigo", c),
+  testePeso: (kg) => chamar("teste:peso", kg),
+  atualizarCatalogo: () => chamar("catalogo:atualizar"),
+  diagnosticoBalanca: () => chamar("balanca:diagnostico"),
+  abrirPastaDados: () => chamar("pasta:abrirDados"),
+  // técnico
+  entrarTecnico: (senha) => chamar("tecnico:entrar", senha),
+  config: (chave) => chamar("config:ler", chave),
+  salvarConfig: (chave, c) => chamar("config:salvar", chave, c),
+  portas: (chave) => chamar("balanca:portas", chave),
+  detectarBalanca: (chave, porta) => chamar("balanca:detectar", chave, porta),
+  procurarPdv: (chave) => chamar("pdv:procurar", chave),
+  escolherPasta: (chave, atual) => chamar("pasta:escolher", chave, atual),
+  versoes: (chave) => chamar("versoes:listar", chave),
+  instalarVersao: (chave, versao) => chamar("versoes:instalar", chave, versao),
+  estadoAtualizacao: () => chamar("versoes:estado"),
+  aoMudarAtualizacao: (fn) => ipcRenderer.on("atualizacao", (_e, estado) => fn(estado)),
+});
