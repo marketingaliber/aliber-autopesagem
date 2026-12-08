@@ -67,8 +67,41 @@ function abrirQuiosque() {
   quiosque.webContents.on("before-input-event", (_e, i) => {
     if (i.type === "keyDown" && i.key === "F11") quiosque.setFullScreen(!quiosque.isFullScreen());
   });
+  quiosque.once("ready-to-show", () => vidro.preparar());
   quiosque.on("closed", () => { quiosque = null; });
 }
+
+/*
+ * MODO VIDRO — uma tela só, sem hardware extra.
+ * O quiosque fica SEMPRE por cima, em tela cheia, e nunca aparece nas fotos de tela (o robô "enxerga" o PDV+
+ * que está por baixo). Enquanto o robô lança, o quiosque também deixa os cliques atravessarem e não pega o
+ * foco: o mouse e o teclado do robô chegam no PDV+, e o cliente continua vendo só o quiosque.
+ * É a mesma técnica da faixa "NÃO MEXA NO MOUSE" do Aliber Faturador (WS_EX_TRANSPARENT + exclusão da captura).
+ */
+const vidro = {
+  ligado: false,
+  preparar() {
+    if (!quiosque || quiosque.isDestroyed()) return;
+    quiosque.setAlwaysOnTop(true, "screen-saver");
+    quiosque.setContentProtection(true);          // Windows 10 2004+: fora das capturas de tela (o robô vê o PDV+)
+  },
+  ligar() {
+    this.ligado = true;
+    if (!quiosque || quiosque.isDestroyed()) return;
+    quiosque.setIgnoreMouseEvents(true);           // cliques atravessam para o PDV+
+    quiosque.setFocusable(false);                  // o teclado do robô vai para o PDV+
+    quiosque.webContents.send("vidro", true);
+  },
+  desligar() {
+    this.ligado = false;
+    if (!quiosque || quiosque.isDestroyed()) return;
+    quiosque.setIgnoreMouseEvents(false);
+    quiosque.setFocusable(true);
+    quiosque.showInactive();
+    quiosque.focus();                              // o leitor (modo teclado) volta a "digitar" no quiosque
+    quiosque.webContents.send("vidro", false);
+  },
+};
 
 function abrirPainel() {
   if (painel && !painel.isDestroyed()) { painel.show(); painel.focus(); return; }
@@ -94,7 +127,7 @@ app.on("second-instance", () => abrirPainel());
 app.whenReady().then(() => {
   Menu.setApplicationMenu(null);
   prepararAtualizacao();
-  srv = new Servico({ pasta: process.env.ALIBER_DADOS || path.join(app.getPath("appData"), "Aliber Autopesagem") });
+  srv = new Servico({ pasta: process.env.ALIBER_DADOS || path.join(app.getPath("appData"), "Aliber Autopesagem"), vidro });
 
   // estado do quiosque: manda no máximo 5 vezes por segundo
   let ultimoEnvio = 0, pendente = null;

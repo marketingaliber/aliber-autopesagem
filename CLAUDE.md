@@ -44,7 +44,14 @@ não programa: explique em português simples, com passo a passo, e entregue sem
 ## Robô na tela do PDV+ (a fazer)
 - Base: Aliber Faturador (OCR do Windows + localizar texto tolerante + conferir antes de agir + conferir no banco).
 - Testar primeiro UI Automation na tela Comandas (Flutter pode ou não expor os controles).
-- Ideia: PDV+ num segundo monitor "fantasma" (emulador HDMI) para não disputar a tela com o quiosque.
+- UMA TELA SÓ, sem hardware (pedido do dono): MODO VIDRO (app/main.js `vidro`). Quiosque sempre por cima,
+  em tela cheia, `setContentProtection` (fora das capturas: o OCR enxerga o PDV+ por baixo). Durante o
+  lançamento (`executor.usaTela`): `setIgnoreMouseEvents(true)` + `setFocusable(false)` (mouse/teclado do robô
+  chegam no PDV+), tela "Aguarde um instante…"; depois devolve o foco ao quiosque. Mesma técnica da faixa do
+  Faturador. O robô de tela só começa com o quiosque livre (`Servico.quiosqueLivre`: início/concluído, balança
+  vazia, 3 s sem evento) para nenhuma bipada (modo teclado) cair no PDV+.
+- Alternativas se o vidro falhar no PC: mensagens direto na janela do PDV+ (PostMessage/UI Automation, sem
+  foco) ou driver de monitor virtual (software gratuito). Sessão RDP em loopback: não (licença do Windows).
 
 ## Testes
 - `node testes/rodar.js` (fluxo, fila, robô, balança, leitor; banco real se o backup estiver na máquina).

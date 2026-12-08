@@ -60,8 +60,8 @@ export function conferenciaPdv(pastaPdv, { ler = itensDaComanda, tempoLimiteMs =
 export const conferenciaSimulada = { async antes() { return { itens: [] }; }, async depois() { return { ok: true, faltam: [], novos: [] }; } };
 
 export class Robo {
-  constructor({ fila, executor, conferencia, registrar = () => {}, intervaloMs = 1000 }) {
-    Object.assign(this, { fila, executor, conferencia, registrar, intervaloMs });
+  constructor({ fila, executor, conferencia, registrar = () => {}, intervaloMs = 1000, vidro = null, podeUsarTela = () => true }) {
+    Object.assign(this, { fila, executor, conferencia, registrar, intervaloMs, vidro, podeUsarTela });
     this.ocupado = false; this.pausado = null; this.timer = null; this.atual = null; this.ultimoErro = null;
   }
 
@@ -88,6 +88,8 @@ export class Robo {
     this.reagendar();
     const item = this.fila.proximo();
     if (!item) return;
+    // robô que usa a tela do PDV+ só trabalha com o quiosque livre (ninguém pesando ou bipando)
+    if (this.executor.usaTela && !this.podeUsarTela()) return;
     this.ocupado = true; this.atual = item.id;
     try { await this.processar(item); } finally { this.ocupado = false; this.atual = null; }
   }
@@ -104,7 +106,9 @@ export class Robo {
       return;
     }
     try {
-      await this.executor.lancar(item);
+      // MODO VIDRO: só durante o lançamento real o quiosque deixa os cliques passarem para o PDV+ por baixo dele
+      if (this.vidro && this.executor.usaTela) this.vidro.ligar();
+      try { await this.executor.lancar(item); } finally { if (this.vidro && this.executor.usaTela) this.vidro.desligar(); }
     } catch (e) {
       const seguro = e instanceof ErroRobo && e.nadaLancado;
       this.fila.marcar(item.id, seguro ? "erro" : "duvida", { erro: e.message, nadaLancado: seguro });
@@ -135,6 +139,7 @@ export function executorSimulado({ esperaMs = 1200 } = {}) {
 export function executorPdv() {
   return {
     nome: "pdv",
+    usaTela: true,
     async lancar() {
       throw new ErroRobo("O robô da tela Comandas do PDV+ ainda não foi configurado nesta versão. Use o modo simulação.", { nadaLancado: true, pausar: true });
     },

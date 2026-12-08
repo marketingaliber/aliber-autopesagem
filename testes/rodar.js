@@ -248,6 +248,26 @@ teste("Robô: parou antes de lançar = erro seguro, tenta de novo sozinho", asyn
   assert.equal(f.get(id).status, "conferido"); assert.equal(f.get(id).tentativas, 2);
 });
 
+teste("Robô: modo vidro liga só durante o lançamento na tela e desliga mesmo com erro", async () => {
+  const f = new Fila(pasta()); f.adicionar({ ...pedidoTeste }); f.adicionar({ ...pedidoTeste });
+  const log = [];
+  const vidro = { ligar: () => log.push("ligou"), desligar: () => log.push("desligou") };
+  let n = 0;
+  const r = new Robo({ fila: f, vidro, executor: { usaTela: true, async lancar() { log.push("lancou"); if (n++ === 1) throw new ErroRobo("x", { nadaLancado: true }); } },
+    conferencia: { async antes() { return { itens: [] }; }, async depois() { return { ok: true }; } } });
+  await r.ciclo(); await r.ciclo();
+  assert.deepEqual(log, ["ligou", "lancou", "desligou", "ligou", "lancou", "desligou"]);
+});
+
+teste("Robô: com o quiosque ocupado, o robô de tela espera", async () => {
+  const f = new Fila(pasta()); const id = f.adicionar({ ...pedidoTeste });
+  let livre = false, lancou = 0;
+  const r = new Robo({ fila: f, podeUsarTela: () => livre, executor: { usaTela: true, async lancar() { lancou++; } },
+    conferencia: { async antes() { return { itens: [] }; }, async depois() { return { ok: true }; } } });
+  await r.ciclo(); assert.equal(lancou, 0); assert.equal(f.get(id).status, "aguardando");
+  livre = true; await r.ciclo(); assert.equal(lancou, 1); assert.equal(f.get(id).status, "conferido");
+});
+
 teste("Robô: falhou no meio = dúvida e o robô pausa", async () => {
   const { f, id, r } = await rodarRobo({ async lancar() { throw new Error("tela inesperada"); } }, { async antes() { return { itens: [] }; }, async depois() { return { ok: true }; } });
   assert.equal(f.get(id).status, "duvida"); assert.ok(r.pausado);

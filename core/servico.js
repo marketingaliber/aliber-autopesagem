@@ -13,7 +13,7 @@ import { lerCatalogo } from "./pdv.js";
 const ATUALIZAR_CATALOGO_MS = 2 * 60000;
 
 export class Servico extends EventEmitter {
-  constructor({ pasta, lerCat = lerCatalogo, executor = null, conferencia = null } = {}) {
+  constructor({ pasta, lerCat = lerCatalogo, executor = null, conferencia = null, vidro = null } = {}) {
     super();
     dados.iniciar(pasta);
     this.cfg = dados.config();
@@ -36,7 +36,7 @@ export class Servico extends EventEmitter {
       registrar: (ev, d) => dados.registrar(ev, d),
     });
     this.executorFixo = executor; this.conferenciaFixa = conferencia;
-    this.robo = new Robo({ fila: this.fila, ...this.montarRobo(), registrar: (ev, d) => dados.registrar(ev, d) });
+    this.robo = new Robo({ fila: this.fila, ...this.montarRobo(), vidro, podeUsarTela: () => this.quiosqueLivre(), registrar: (ev, d) => dados.registrar(ev, d) });
     this.leitor.on("codigo", (c) => this.codigo(c));
   }
 
@@ -44,6 +44,18 @@ export class Servico extends EventEmitter {
     if (this.executorFixo) return { executor: this.executorFixo, conferencia: this.conferenciaFixa || conferenciaSimulada };
     if (this.cfg.robo.modo === "pdv") return { executor: executorPdv(), conferencia: conferenciaPdv(() => this.cfg.pastaPdv) };
     return { executor: executorSimulado(), conferencia: conferenciaSimulada };
+  }
+
+  /**
+   * O robô pode usar a tela agora? Com o leitor em modo teclado, uma bipada durante o lançamento cairia no PDV+:
+   * então só com o quiosque na tela inicial (ou "Registrado!"), balança vazia e 3 s sem nenhum evento.
+   * Com o leitor em modo serial a bipada não passa pelo teclado, mas a regra continua (é rápido e mais seguro).
+   */
+  quiosqueLivre() {
+    const f = this.fluxo;
+    const sit = f.sit || { estado: "vazia" };
+    const livre = (f.fase === "inicio" || f.fase === "concluido") && (sit.estado === "vazia" || (sit.estado === "travada" && sit.vazia));
+    return livre && Date.now() - f.ultimaAtividade > 3000;
   }
 
   iniciar() {

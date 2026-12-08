@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld("aliber", {
   estadoQuiosque: () => chamar("quiosque:estado"),
   aoMudar: (fn) => ipcRenderer.on("estado", (_e, estado) => fn(estado)),
   codigo: (c) => chamar("quiosque:codigo", c),
+  aoVidro: (fn) => ipcRenderer.on("vidro", (_e, ligado) => fn(ligado)),
   abrirPainel: () => chamar("quiosque:abrirPainel"),
   // painel do atendente
   painel: () => chamar("painel:estado"),

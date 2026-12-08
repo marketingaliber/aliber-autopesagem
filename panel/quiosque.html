@@ -37,6 +37,8 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font-family:
 .peso small{font-size:.45em;color:var(--mut);margin-left:.15em}
 .peso.apagado{opacity:.25}.peso.ok{color:var(--ok)}
 .valor{font-variant-numeric:tabular-nums;font-weight:800;font-size:clamp(28px,6vh,70px);display:none}
+.espera{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:rgba(15,42,85,.92);font-size:min(7vw,10vh);font-weight:800}
+.espera.on{display:flex}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
@@ -54,6 +56,7 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font-family:
   </div>
   <div class="base"><div class="peso apagado" id="peso">0,000<small>kg</small></div><div class="valor" id="valor"></div></div>
 </div>
+<div class="espera" id="espera">Aguarde um instante…</div>
 <script>
 "use strict";
 const $ = (s) => document.querySelector(s);
@@ -112,6 +115,8 @@ document.addEventListener("keydown", (ev) => {
 
 setInterval(() => { $("#relogio").textContent = new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }); }, 1000);
 window.aliber.aoMudar(desenhar);
+// robô lançando no PDV+ (por baixo do quiosque): por alguns segundos, ninguém bipa
+window.aliber.aoVidro((ligado) => $("#espera").classList.toggle("on", ligado));
 window.aliber.estadoQuiosque().then(desenhar).catch(() => {});
 setInterval(() => window.aliber.estadoQuiosque().then(desenhar).catch(() => {}), 1000);
 </script>
