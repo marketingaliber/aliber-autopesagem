@@ -1,8 +1,11 @@
 // Lista as versões publicadas do Aliber Autopesagem (releases do repositório público
-// marketingaliber/aliber-autopesagem). Só entram as que têm o instalador e o
-// latest.yml, que é o que a instalação usa.
+// marketingaliber/aliber-autopesagem). Só entram as que têm o instalador AliberAutopesagem-Instalador.exe.
+// A troca de versão (área do técnico, com senha) baixa esse instalador e roda em modo silencioso (/S):
+// ele fecha o programa, instala por cima (configuração e fila ficam em %APPDATA%) e abre de novo.
 export const REPO_VERSOES = "marketingaliber/aliber-autopesagem";
 export const urlDaVersao = (v) => `https://github.com/${REPO_VERSOES}/releases/download/v${v}`;
+export const INSTALADOR = "AliberAutopesagem-Instalador.exe";
+export const urlInstalador = (v) => `${urlDaVersao(v)}/${INSTALADOR}`;
 
 const comparar = (a, b) => {
   const pa = a.split(".").map(Number), pb = b.split(".").map(Number);
@@ -32,7 +35,7 @@ export async function listarVersoes(atual, buscar = fetch) {
   }
   return cache
     .filter((x) => !x.draft && /^v?\d+\.\d+\.\d+$/.test(x.tag_name))
-    .filter((x) => x.assets.some((a) => a.name === "latest.yml") && x.assets.some((a) => a.name === "AliberAutopesagem-Instalador.exe"))
+    .filter((x) => x.assets.some((a) => a.name === INSTALADOR))
     .map((x) => {
       const versao = x.tag_name.replace(/^v/, "");
       return {
@@ -42,7 +45,8 @@ export async function listarVersoes(atual, buscar = fetch) {
         notas: String(x.body || "").slice(0, 4000),
         instalada: versao === atual,
         maisAntiga: comparar(versao, atual) < 0,
-        tamanhoMB: Math.round((x.assets.find((a) => a.name === "AliberAutopesagem-Instalador.exe")?.size || 0) / 1048576),
+        tamanhoMB: Math.round((x.assets.find((a) => a.name === INSTALADOR)?.size || 0) / 1048576),
+        bytes: x.assets.find((a) => a.name === INSTALADOR)?.size || 0,
       };
     })
     .sort((a, b) => comparar(b.versao, a.versao));

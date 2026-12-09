@@ -32,7 +32,7 @@ não programa: explique em português simples, com passo a passo, e entregue sem
   Reabriu com "lancando" = duvida. Pendente = prato sem comanda.
 - `core/robo.js` lê a comanda no banco ANTES (em_fechamento = espera), chama o executor, confere DEPOIS que os
   itens novos certos (código + qtd, kg com 3 casas) apareceram. Falha no meio ou banco não confirmou = dúvida +
-  robô pausa. Executores: `simulacao` e `pdv` (AINDA NÃO FEITO: receita da tela Comandas depois do acesso ao PC).
+  robô pausa. Executores: `simulacao` e `pdv` (core/telapdv.js).
 - `core/pdv.js` catálogo (produtos por código e código de barras, comandas de comanda_config) e
   `itensDaComanda` (venda_atendimento > comanda_config, venda aberta).
 - `core/leitor.js` leitor serial (COM virtual, recomendado: não "digita" durante o robô); modo teclado é lido
@@ -70,13 +70,19 @@ não programa: explique em português simples, com passo a passo, e entregue sem
 - `S=/tmp/fotos DADOS=/tmp/dados NODE_PATH=/opt/npm-tools/node_modules xvfb-run -a node testes/electron.cjs`
   abre o app com balança simulada e tira fotos (precisa de config.json em DADOS com pastaPdv e produtoKg).
 
-## Versões (igual ao Aliber Etiquetas)
-- Repositório público `marketingaliber/aliber-autopesagem` (código + instaladores). Sem aviso de versão nova:
-  o técnico troca em Painel > Técnico (senha do Aliber Print, hash em core/marca.json).
-- Wine quebrou no ambiente em 12/2026 (free(): invalid pointer mesmo com TMPDIR): o teste 0.1.x saiu com
-  `ferramentas/instalador.nsi` (NSIS puro, instala em %LOCALAPPDATA%\Programs, sem electron-updater; makensis do
-  cache do electron-builder). Para o fluxo oficial de versões, gerar com electron-builder quando o wine funcionar.
-- Publicar: aumentar version; commit/push; `WINEDEBUG=-all npx electron-builder --win nsis --x64 --publish never`;
-  ramo `versao-X.Y.Z` com `AliberAutopesagem-Instalador.exe`, `.blockmap`, `latest.yml`, `NOTAS.md`; o dono roda
-  Actions > Publicar versão (.github/workflows/publicar.yml).
+## Versões (troca pela senha técnica, sem electron-updater)
+- Repositório público `marketingaliber/aliber-autopesagem` (código + instaladores nas releases). Sem aviso de
+  versão nova: o técnico troca em Painel > Técnico (senha do Aliber Print, hash em core/marca.json).
+- Desde a 0.2.1 a troca é NOSSA (app/main.js `atualizacao`): baixa `AliberAutopesagem-Instalador.exe` da release
+  vX.Y.Z (net.fetch, confere o tamanho), roda com `/S` e fecha; o instalador NSIS (`ferramentas/instalador.nsi`,
+  %LOCALAPPDATA%\Programs, sem admin) mata o processo, instala e, em modo silencioso, abre o programa de novo.
+  Motivo: o wine quebrou no ambiente (free(): invalid pointer mesmo com TMPDIR) e o electron-builder precisa dele
+  para o NSIS. O electron-builder só é usado para gerar `instalador/win-unpacked` (falha no fim, tudo bem).
+- Gerar versão: aumentar version; `npx electron-builder --win nsis --x64 --publish never` (gera win-unpacked; o
+  erro do wine no fim é esperado) OU copiar app/core/panel/package.json para win-unpacked/resources/app; depois
+  `NSISDIR=$N $N/linux/makensis -DVERSAO=X.Y.Z -DORIGEM=instalador/win-unpacked ferramentas/instalador.nsi`
+  (N = ~/.cache/electron-builder/nsis-3.0.4.1/*). Ícone do .exe fica o padrão do Electron (rcedit precisa de wine).
+- Publicar: ramo `versao-X.Y.Z` só com `AliberAutopesagem-Instalador.exe` (renomeado) e `NOTAS.md`; disparar
+  `gh api -X POST repos/marketingaliber/aliber-autopesagem/actions/workflows/publicar.yml/dispatches -f ref=main -f 'inputs[versao]=X.Y.Z'`
+  ou o dono clica em Actions > Publicar versão. O workflow cria a release e apaga o ramo.
 - Nunca subir dados de clientes (bancos .db, fila.json).

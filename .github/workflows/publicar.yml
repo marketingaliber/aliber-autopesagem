@@ -28,10 +28,9 @@ jobs:
 
       - name: Conferir os arquivos
         run: |
-          for f in AliberAutopesagem-Instalador.exe AliberAutopesagem-Instalador.exe.blockmap latest.yml NOTAS.md; do
+          for f in AliberAutopesagem-Instalador.exe NOTAS.md; do
             test -f "$f" || { echo "Falta o arquivo $f"; exit 1; }
           done
-          grep -q "^version: ${{ inputs.versao }}$" latest.yml || { echo "O latest.yml não é da versão ${{ inputs.versao }}"; exit 1; }
 
       - name: Criar a release
         env:
@@ -40,7 +39,7 @@ jobs:
           gh release create "v${{ inputs.versao }}" \
             --repo "${{ github.repository }}" --target main \
             --title "Aliber Autopesagem ${{ inputs.versao }}" --notes-file NOTAS.md \
-            AliberAutopesagem-Instalador.exe AliberAutopesagem-Instalador.exe.blockmap latest.yml
+            AliberAutopesagem-Instalador.exe
 
       - name: Apagar o ramo temporário
         run: git push origin --delete "versao-${{ inputs.versao }}"

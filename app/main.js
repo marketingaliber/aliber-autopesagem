@@ -8,14 +8,14 @@
 import { app, BrowserWindow, ipcMain, dialog, shell, Menu, Tray, net, screen } from "electron";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import electronUpdater from "electron-updater";
+import fs from "node:fs";
+import { spawn } from "node:child_process";
 import { Servico } from "../core/servico.js";
 import { listarPortas, detectar } from "../core/balanca.js";
 import { procurarBancos } from "../core/pdv.js";
 import { entrar as entrarTecnico, conferir as conferirTecnico } from "../core/tecnico.js";
-import { listarVersoes, urlDaVersao } from "../core/versoes.js";
+import { listarVersoes, urlInstalador } from "../core/versoes.js";
 
-const { autoUpdater } = electronUpdater;
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ICONE = path.join(here, "assets", "icon.png");
 app.setAppUserModelId("br.com.aliber.autopesagem");
@@ -23,33 +23,48 @@ if (!app.requestSingleInstanceLock()) app.quit();
 
 let quiosque = null, painel = null, tray = null, srv = null;
 
-/* ---------- troca de versão (área do técnico), igual ao Aliber Print ---------- */
+/* ---------- troca de versão (área do técnico, com senha) ----------
+ * Baixa o instalador da versão escolhida (release no GitHub), confere o tamanho e roda em modo silencioso:
+ * o instalador fecha o programa, instala por cima e abre de novo. Dá para voltar para versões antigas.
+ * Configuração, fila e histórico ficam em %APPDATA%\Aliber Autopesagem e nunca são apagados. */
 const atualizacao = {
   estado: { estado: "parado" },
   set(e) { this.estado = { ...this.estado, ...e }; painel?.webContents.send("atualizacao", this.estado); },
-  instalarVersao(versao) {
+  async instalarVersao(versao) {
     if (!app.isPackaged) throw new Error("A troca de versão só funciona no Aliber Autopesagem instalado.");
-    if (["baixando", "verificando", "instalando"].includes(this.estado.estado)) throw new Error("Já existe uma instalação em andamento.");
-    this.set({ estado: "verificando", versao, pct: 0, erro: null });
-    autoUpdater.autoDownload = false;
-    autoUpdater.autoInstallOnAppQuit = false;
-    autoUpdater.allowDowngrade = true;
-    autoUpdater.setFeedURL({ provider: "generic", url: urlDaVersao(versao) });
-    autoUpdater.checkForUpdates().catch((e) => this.set({ estado: "erro", erro: String(e?.message || e).split("\n")[0] }));
+    if (["baixando", "instalando"].includes(this.estado.estado)) throw new Error("Já existe uma instalação em andamento.");
+    const lista = await listarVersoes(app.getVersion(), (u, o) => net.fetch(u, o));
+    const v = lista.find((x) => x.versao === versao);
+    if (!v) throw new Error("Essa versão não está publicada.");
+    this.set({ estado: "baixando", versao, pct: 0, erro: null });
+    (async () => {
+      const destino = path.join(app.getPath("temp"), `AliberAutopesagem-Instalador-${versao}.exe`);
+      const r = await net.fetch(urlInstalador(versao));
+      if (!r.ok) throw new Error(`O GitHub respondeu com erro ${r.status} ao baixar a versão.`);
+      const total = Number(r.headers.get("content-length")) || v.bytes || 0;
+      const arq = fs.createWriteStream(destino);
+      let baixado = 0, ultimoPct = -1;
+      const leitor = r.body.getReader();
+      for (;;) {
+        const { done, value } = await leitor.read();
+        if (done) break;
+        baixado += value.length;
+        if (!arq.write(Buffer.from(value))) await new Promise((ok) => arq.once("drain", ok));
+        const pct = total ? Math.floor((baixado / total) * 100) : 0;
+        if (pct !== ultimoPct) { ultimoPct = pct; this.set({ estado: "baixando", pct }); }
+      }
+      await new Promise((ok, falha) => arq.end((e) => (e ? falha(e) : ok())));
+      if (v.bytes && baixado !== v.bytes) throw new Error("O download veio incompleto. Tente de novo.");
+      this.set({ estado: "instalando", pct: 100 });
+      setTimeout(() => {
+        try { srv?.parar(); } catch {}
+        spawn(destino, ["/S"], { detached: true, stdio: "ignore", windowsHide: false }).unref();
+        app.exit(0);
+      }, 1200);
+    })().catch((e) => this.set({ estado: "erro", erro: String(e?.message || e).split("\n")[0] }));
+    return true;
   },
 };
-function prepararAtualizacao() {
-  autoUpdater.logger = null;
-  const erro = (e) => atualizacao.set({ estado: "erro", erro: String(e?.message || e).split("\n")[0] });
-  autoUpdater.on("update-available", () => { atualizacao.set({ estado: "baixando", pct: 0 }); autoUpdater.downloadUpdate().catch(erro); });
-  autoUpdater.on("update-not-available", () => atualizacao.set({ estado: "erro", erro: "Essa já é a versão instalada." }));
-  autoUpdater.on("download-progress", (p) => atualizacao.set({ estado: "baixando", pct: Math.round(p.percent) }));
-  autoUpdater.on("update-downloaded", () => {
-    atualizacao.set({ estado: "instalando", pct: 100 });
-    setTimeout(() => { try { srv?.parar(); } catch {} autoUpdater.quitAndInstall(true, true); }, 1500);
-  });
-  autoUpdater.on("error", erro);
-}
 
 const webPrefs = { preload: path.join(here, "preload.cjs"), contextIsolation: true, nodeIntegration: false, sandbox: true };
 
@@ -132,7 +147,6 @@ app.on("second-instance", () => abrirPainel());
 
 app.whenReady().then(() => {
   Menu.setApplicationMenu(null);
-  prepararAtualizacao();
   srv = new Servico({ pasta: process.env.ALIBER_DADOS || path.join(app.getPath("appData"), "Aliber Autopesagem"), vidro });
 
   // estado do quiosque: manda no máximo 5 vezes por segundo
@@ -184,8 +198,7 @@ app.whenReady().then(() => {
   canal("versoes:instalar", (chave, versao) => {
     conferirTecnico(chave);
     if (!/^\d+\.\d+\.\d+$/.test(String(versao))) throw new Error("Versão inválida.");
-    atualizacao.instalarVersao(String(versao));
-    return true;
+    return atualizacao.instalarVersao(String(versao));
   });
   canal("versoes:estado", () => atualizacao.estado);
 

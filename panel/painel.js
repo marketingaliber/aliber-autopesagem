@@ -153,4 +153,8 @@ $("#versoes").addEventListener("click", async (e) => {
   if (!v || !confirm(`Instalar a versão ${v}? O programa fecha e abre de novo.`)) return;
   try { await A.instalarVersao(chave, v); } catch (er) { alert(er.message); }
 });
-A.aoMudarAtualizacao((s) => { $("#c-msg").textContent = s.estado === "baixando" ? `Baixando ${s.pct}%…` : s.estado === "erro" ? s.erro : s.estado; });
+A.aoMudarAtualizacao((s) => {
+  $("#c-msg").textContent = s.estado === "baixando" ? `Baixando a versão ${s.versao}: ${s.pct}%…`
+    : s.estado === "instalando" ? "Instalando… o programa vai fechar e abrir de novo sozinho."
+    : s.estado === "erro" ? "Não foi possível trocar a versão: " + s.erro : "";
+});

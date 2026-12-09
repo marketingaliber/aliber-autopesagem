@@ -4,6 +4,12 @@ Unicode true
 !include "MUI2.nsh"
 Name "Aliber Autopesagem ${VERSAO}"
 OutFile "..\instalador\AliberAutopesagem-Instalador-${VERSAO}.exe"
+VIProductVersion "${VERSAO}.0"
+VIAddVersionKey "ProductName" "Aliber Autopesagem"
+VIAddVersionKey "ProductVersion" "${VERSAO}"
+VIAddVersionKey "FileVersion" "${VERSAO}"
+VIAddVersionKey "CompanyName" "Aliber Informatica / Sistemas"
+VIAddVersionKey "FileDescription" "Instalador do Aliber Autopesagem"
 InstallDir "$LOCALAPPDATA\Programs\Aliber Autopesagem"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
@@ -33,6 +39,9 @@ Section "Instalar"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\AliberAutopesagem" "Publisher" "Aliber Informática / Sistemas"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\AliberAutopesagem" "DisplayIcon" "$INSTDIR\resources\app\build\icon.ico"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\AliberAutopesagem" "UninstallString" '"$INSTDIR\Desinstalar.exe"'
+  ; troca de versão pelo painel (modo silencioso /S): abre o programa de novo ao terminar
+  IfSilent 0 +2
+    Exec '"$INSTDIR\AliberAutopesagem.exe"'
 SectionEnd
 
 Section "Uninstall"
