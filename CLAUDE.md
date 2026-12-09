@@ -68,6 +68,13 @@ não programa: explique em português simples, com passo a passo, e entregue sem
   Enter o robô confere que o número apareceu no campo Identificador. Erro genérico antes do CTRL+S = descarta +
   nadaLancado. "Minimizada" = restaura e lê de novo. Painel mostra o MOTIVO da espera (`motivoOcupado`) e botão
   "Lançar agora" (ignora a espera só para aquele pedido); espera > 60 s vai para o registro (`robo-esperando`).
+- 0.2.5 (relatório 2, PC de teste com tela 1600 px): o texto chegava no PDV+ mas o CLIQUE do robô não (campo
+  Identificador vazio na foto) → clique agora por MENSAGEM na janela FLUTTERVIEW (PostMessage WM_LBUTTONDOWN/UP,
+  `clicar` modo "msg", não passa pelo quiosque nem move o mouse); "real" (SendInput) fica de reserva e o robô
+  aprende qual funciona (`modoClique`) ao digitar a comanda. Avisos "Ops!" do PDV+ NÃO fecham no Enter: clicar OK
+  (`fecharAviso`). PDV+ encontrado em comanda/aviso/quantidade (ex.: bipada "008" do cartão caiu no PDV+ e abriu a
+  comanda 8) = descarta sem salvar e segue (`robo-recuperou`). Opção Técnico > "Durante o lançamento": vidro ou
+  esconder o quiosque (`robo.quiosqueDurante`). Cartões de comanda do piloto têm código "008" (3 dígitos).
 - Comanda 1 do PC do dono ficou com itens de teste (ALMOÇO 0,452 + FANTA 2L): o dono cancela.
 - UMA TELA SÓ, sem hardware (pedido do dono): MODO VIDRO (app/main.js `vidro`). Quiosque sempre por cima,
   em tela cheia, `setContentProtection` (fora das capturas: o OCR enxerga o PDV+ por baixo). Durante o

@@ -158,6 +158,9 @@ export function executorTelaPdv({ ajudante = new AjudanteTela(), registrar = () 
   let trilha = [];
   let fotografou = false;
   let salvou = false;
+  // "msg" = mensagem direto na janela do PDV+ (não passa pelo quiosque); "real" = mouse de verdade.
+  // O robô aprende qual funciona neste computador ao digitar a comanda e passa a usar esse.
+  let modoClique = "msg";
   const anotar = (passo, extra = {}) => { trilha.push({ em: new Date().toISOString().slice(11, 23), passo, ...extra }); if (trilha.length > 200) trilha.shift(); };
   const ler = async () => {
     let r = await aj.cmd({ cmd: "ocr" });
@@ -197,9 +200,22 @@ export function executorTelaPdv({ ajudante = new AjudanteTela(), registrar = () 
     }
     return null;
   };
-  const clicar = async (x, y) => { anotar("clicar", { x: Math.round(x), y: Math.round(y) }); const r = await aj.cmd({ cmd: "clicar", x: Math.round(x), y: Math.round(y) }); if (!r.ok) throw new Error(r.erro); };
+  const clicar = async (x, y, modo = modoClique) => {
+    const r = await aj.cmd({ cmd: "clicar", x: Math.round(x), y: Math.round(y), modo });
+    anotar("clicar", { x: Math.round(x), y: Math.round(y), modo, alvo: r.alvo });
+    if (!r.ok) throw new Error(r.erro);
+  };
   const teclas = async (...lista) => { anotar("teclas", { lista: lista.join(" ") }); const r = await aj.cmd({ cmd: "teclas", lista }); if (!r.ok) throw new Error(r.erro); };
   const texto = async (t) => { anotar("texto", { t }); const r = await aj.cmd({ cmd: "texto", t }); if (!r.ok) throw new Error(r.erro); };
+
+  /** Os avisos do PDV+ ("Ops!") só fecham clicando em OK (o Enter não fecha). */
+  async function fecharAviso(t) {
+    const ok = acharTexto(t, "OK", { abaixo: (acharTexto(t, "Ops") || { cy: -Infinity }).cy });
+    if (ok) { await clicar(ok.cx, ok.cy); await pausa(450); }
+    const d = await ler();
+    if (d.tela.tela === "aviso" && ok) { await clicar(ok.cx, ok.cy, modoClique === "msg" ? "real" : "msg"); await pausa(450); }
+    else if (d.tela.tela === "aviso") { await teclas("esc"); await pausa(400); }
+  }
 
   /** Sai da comanda sem salvar. true = voltou para a lista de Comandas. */
   async function descartar() {
@@ -208,7 +224,7 @@ export function executorTelaPdv({ ajudante = new AjudanteTela(), registrar = () 
         const t = await ler();
         const s = t.tela;
         if (s.tela === "lista") return true;
-        if (s.tela === "aviso") { await teclas("enter"); await pausa(400); continue; }
+        if (s.tela === "aviso") { await fecharAviso(t); continue; }
         if (s.tela === "quantidade") { await teclas("esc"); await pausa(400); continue; }
         if (s.tela === "descartar") { const b = acharTexto(t, "Descartar e sair"); await clicar(b.cx, b.cy); await pausa(800); continue; }
         if (s.tela === "comanda") {
@@ -239,7 +255,17 @@ export function executorTelaPdv({ ajudante = new AjudanteTela(), registrar = () 
       t = await esperarTela((x) => x.tela.tela === "lista", 5000) || await ler();
       if (t.tela.tela !== "lista") { await clicar(t.tela.atalho?.cx ?? 0, t.tela.atalho?.cy ?? 0); t = await esperarTela((x) => x.tela.tela === "lista", 4000) || t; }
     }
-    if (t.tela.tela === "aviso") { await teclas("enter"); await pausa(400); t = await ler(); }
+    if (["aviso", "comanda", "quantidade", "descartar"].includes(t.tela.tela)) {
+      // PDV+ deste computador é só do robô: aviso aberto, comanda aberta (ex.: bipada que caiu no PDV+) ou
+      // teclado de quantidade = fecha tudo SEM salvar e volta para Comandas
+      anotar("recuperando", { de: t.tela.tela + (t.tela.numero ? " " + t.tela.numero : "") });
+      await fotografar("recuperando");
+      fotografou = false;
+      const limpo = await descartar();
+      t = await ler();
+      if (!limpo || t.tela.tela !== "lista") throw new ErroRobo(`O PDV+ estava em outra tela (${t.tela.tela}) e não consegui voltar para Comandas sem salvar.`, { nadaLancado: true, pausar: true });
+      registrar("robo-recuperou", { de: t.tela.tela });
+    }
     if (t.tela.tela !== "lista") {
       throw new ErroRobo(`O PDV+ não está na tela Comandas (está em: ${t.tela.tela}${t.tela.numero ? " " + t.tela.numero : ""}). Deixe o PDV+ aberto na tela Comandas.`, { nadaLancado: true, pausar: true });
     }
@@ -334,9 +360,11 @@ export function executorTelaPdv({ ajudante = new AjudanteTela(), registrar = () 
 
       // abrir a comanda: clica no campo, digita e CONFERE que o número apareceu no campo antes do Enter
       let digitou = false;
-      for (let tentativa = 0; tentativa < 2 && !digitou; tentativa++) {
-        const alvo = tentativa === 0 ? t.tela.campo : (acharTexto(t, "Identificador") || t.tela.campo);
-        await clicar(alvo.cx, alvo.cy);
+      const jeitos = [[modoClique, "campo"], [modoClique === "msg" ? "real" : "msg", "campo"], ["msg", "rotulo"], ["real", "rotulo"]];
+      for (let tentativa = 0; tentativa < jeitos.length && !digitou; tentativa++) {
+        const [modo, onde] = jeitos[tentativa];
+        const alvo = onde === "campo" ? t.tela.campo : (acharTexto(t, "Identificador") || t.tela.campo);
+        await clicar(alvo.cx, alvo.cy, modo);
         await pausa(350);
         await teclas("ctrl+a", "back");
         await texto(String(numero));
@@ -344,14 +372,15 @@ export function executorTelaPdv({ ajudante = new AjudanteTela(), registrar = () 
         const v = await ler();
         const b = acharTexto(v, "Buscar");
         digitou = (v.linhas || []).some((l) => (l.p || []).some((p) => digitosOcr(p.t) === String(numero) && (!b || Math.abs(p.y + p.h / 2 - b.cy) < 40 * (v.janela.escala || 1))));
-        if (!digitou) anotar("numero-nao-apareceu", { tentativa });
+        if (!digitou) anotar("numero-nao-apareceu", { tentativa, modo });
+        else if (modo !== modoClique) { anotar("modo-clique", { de: modoClique, para: modo }); modoClique = modo; }
         t = v;
       }
       if (!digitou) throw new ErroRobo(`Digitei a comanda ${numero}, mas o número não apareceu no campo Identificador do PDV+.`, { nadaLancado: true });
       await teclas("enter");
       t = await esperarTela((x) => (x.tela.tela === "comanda" && x.tela.numero === numero) || x.tela.tela === "aviso", 6000);
       if (!t) await falharAntesDeSalvar(`A comanda ${numero} não abriu.`);
-      if (t.tela.tela === "aviso") await falharAntesDeSalvar(`O PDV+ diz que a comanda ${numero} não existe.`);
+      if (t.tela.tela === "aviso") { await fecharAviso(t); await falharAntesDeSalvar(`O PDV+ diz que a comanda ${numero} não existe.`); }
 
       // categoria "Todos" (a busca só procura na categoria marcada)
       const todos = acharTexto(t, "Todos");

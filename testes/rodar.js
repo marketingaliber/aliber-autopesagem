@@ -348,12 +348,14 @@ teste("Robô PDV+: produto que o PDV+ não acha = descarta a comanda sem salvar"
   assert.equal(pdv.tela, "lista"); assert.deepEqual(pdv.salvos, {});
 });
 
-teste("Robô PDV+: PDV+ parado dentro de outra comanda = não mexe e avisa", async () => {
-  const pdv = new PdvFalso({ produtos: PRODUTOS, tela: "comanda" }); pdv.numero = 3; pdv.itens = [{ nome: "X", qtd: 1 }];
+teste("Robô PDV+: caso do relatório — bipada caiu no PDV+ (comanda 8 aberta, aviso '008') = limpa sem salvar e lança", async () => {
+  const pdv = new PdvFalso({ produtos: PRODUTOS, comandas: [5, 8], tela: "comanda" });
+  pdv.numero = 8; pdv.busca = { aberta: true, texto: "008" }; pdv.foco = "busca"; pdv.itens = [{ nome: "LIXO", qtd: 1 }];
+  pdv.aviso("Nenhum produto encontrado com o código de barras: '008'");
   const ex = executorTelaPdv({ ajudante: pdv.ajudante(), fator: 0.01 });
-  const e = await comTempoReal(() => ex.lancar(pedidoPdv()).then(() => null, (x) => x));
-  assert.ok(e instanceof ErroRobo); assert.equal(e.nadaLancado, true); assert.equal(e.pausar, true);
-  assert.equal(pdv.itens.length, 1); assert.equal(pdv.tela, "comanda");
+  await comTempoReal(() => ex.lancar(pedidoPdv()));
+  assert.equal(pdv.salvos[8], undefined, "nada salvo na comanda 8");
+  assert.equal(pdv.salvos[5].length, 3); assert.equal(pdv.tela, "lista");
 });
 
 teste("Robô PDV+: erro inesperado antes do CTRL+S = sai sem salvar e conta como nada lançado", async () => {

@@ -24,7 +24,7 @@ export function gerarRelatorio({ pastaDados, destino, versao, cfg, painel, fila 
   t += linha("CONFIGURAÇÃO");
   t += linha(`  Pasta do PDV+: ${cfg.pastaPdv}`);
   t += linha(`  Produto do self-service: ${cfg.produtoKg || "(não configurado)"}${painel.produtoKg ? ` = ${painel.produtoKg.nome} R$ ${painel.produtoKg.preco}/kg` : ""}`);
-  t += linha(`  Robô: ${cfg.robo.modo}   Processo do PDV+: ${cfg.robo.processos || "pdv_mais"}`);
+  t += linha(`  Robô: ${cfg.robo.modo}   Processo do PDV+: ${cfg.robo.processos || "pdv_mais"}   Durante o lançamento: ${cfg.robo.quiosqueDurante || "vidro"}`);
   t += linha(`  Balança: ${cfg.balanca.origem} ${cfg.balanca.porta} ${cfg.balanca.baud}   Leitor: ${cfg.leitor.modo}${cfg.leitor.modo === "serial" ? " " + cfg.leitor.porta : ""}`);
   t += linha(`  Inatividade: ${cfg.fluxo.inatividadeS}s   Comanda: até ${cfg.fluxo.comandaMaxDigitos} dígitos${cfg.fluxo.comandaPrefixo ? ", prefixo " + cfg.fluxo.comandaPrefixo : ""}`);
   t += linha();

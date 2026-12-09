@@ -15,7 +15,8 @@ export const PADRAO = {
   prato: { ...PADRAO_PRATO },
   fluxo: { ...PADRAO_FLUXO },
   leitor: { modo: "teclado", porta: "COM3", baud: 9600 },
-  robo: { modo: "simulacao", processos: "pdv_mais" },   // processo do PDV+ (pdv_mais.exe)
+  // processos: processo do PDV+ (pdv_mais.exe); quiosqueDurante: "vidro" (quiosque fica por cima) ou "esconder"
+  robo: { modo: "simulacao", processos: "pdv_mais", quiosqueDurante: "vidro" },
 };
 
 export function iniciar(p) { pasta = p; fs.mkdirSync(pasta, { recursive: true }); }

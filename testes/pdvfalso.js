@@ -54,7 +54,7 @@ export class PdvFalso {
   tecla(k) {
     this.log.push("tecla " + k);
     if (k === "ctrl+a") { this.selecionado = true; return; }
-    if (this.tela === "aviso") { if (k === "enter" || k === "esc") { this.tela = this.anterior; } return; }
+    if (this.tela === "aviso") return;   // no PDV+ de verdade o aviso não fecha no Enter: só clicando em OK
     if (this.tela === "quantidade") {
       if (k === "back") this.digitos = this.digitos.slice(0, -1);
       else if (/^\d$/.test(k)) this.digitos = (this.digitos + k).replace(/^0+/, "");
@@ -88,6 +88,7 @@ export class PdvFalso {
 
   clicar(x, y) {
     this.log.push(`clicar ${x},${y}`);
+    if (this.tela === "aviso") { if (perto(x, y, 754, 436, 25)) this.tela = this.anterior; return; }
     if (this.tela === "inicio" && (perto(x, y, 393, 386, 30) || perto(x, y, 393, 420, 40))) { this.tela = "lista"; return; }
     if (this.tela === "lista" && y > 105 && y < 152 && x < 1100) { this.foco = "id"; this.campo = this.campo || ""; return; }
     if (this.tela === "descartar" && perto(x, y, 950, 694, 70)) { this.itens = []; this.tela = "lista"; this.foco = null; return; }

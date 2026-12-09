@@ -110,13 +110,25 @@ const vidro = {
     // o painel fica por cima de tudo e aparece nas fotos de tela: some enquanto o robô trabalha
     if (painel && !painel.isDestroyed() && painel.isVisible()) { this.painelEscondido = true; painel.hide(); }
     if (!quiosque || quiosque.isDestroyed()) return;
+    if (srv?.cfg?.robo?.quiosqueDurante === "esconder") {
+      // reserva: o quiosque sai da frente por alguns segundos e o PDV+ aparece (sempre funciona)
+      this.escondido = true;
+      quiosque.hide();
+      return;
+    }
     quiosque.setIgnoreMouseEvents(true);           // cliques atravessam para o PDV+
     quiosque.setFocusable(false);                  // o teclado do robô vai para o PDV+
     quiosque.webContents.send("vidro", true);
   },
   desligar() {
     this.ligado = false;
-    if (quiosque && !quiosque.isDestroyed()) {
+    if (quiosque && !quiosque.isDestroyed() && this.escondido) {
+      this.escondido = false;
+      quiosque.show();
+      if (!process.env.ALIBER_DEV) quiosque.setFullScreen(true);
+      this.preparar();
+      quiosque.focus();
+    } else if (quiosque && !quiosque.isDestroyed()) {
       quiosque.setIgnoreMouseEvents(false);
       quiosque.setFocusable(true);
       quiosque.showInactive();

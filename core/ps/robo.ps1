@@ -93,6 +93,39 @@ public static class AliberTela {
   }
 
   // na frente = a janela em foco é do mesmo processo do PDV+ (o PDV+ pode ter mais de uma janela)
+  // ---- clique por MENSAGEM direto na janela do Flutter (não passa pelo quiosque, não move o mouse) ----
+  public delegate bool EnumProc(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr pai, EnumProc cb, IntPtr l);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr h, System.Text.StringBuilder sb, int n);
+  [DllImport("user32.dll")] public static extern bool ScreenToClient(IntPtr h, ref POINT p);
+  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+
+  public static IntPtr VistaFlutter(IntPtr principal) {
+    IntPtr achado = IntPtr.Zero;
+    EnumChildWindows(principal, delegate (IntPtr h, IntPtr l) {
+      System.Text.StringBuilder sb = new System.Text.StringBuilder(128);
+      GetClassName(h, sb, 128);
+      if (sb.ToString() == "FLUTTERVIEW") { achado = h; return false; }
+      return true;
+    }, IntPtr.Zero);
+    return achado == IntPtr.Zero ? principal : achado;
+  }
+
+  public static string ClicarMensagem(IntPtr principal, int x, int y) {
+    IntPtr alvo = VistaFlutter(principal);
+    POINT p = new POINT(); p.X = x; p.Y = y;
+    ScreenToClient(alvo, ref p);
+    IntPtr pos = (IntPtr)(((p.Y & 0xFFFF) << 16) | (p.X & 0xFFFF));
+    PostMessage(alvo, 0x0200, IntPtr.Zero, pos);          // WM_MOUSEMOVE
+    System.Threading.Thread.Sleep(40);
+    PostMessage(alvo, 0x0201, (IntPtr)1, pos);            // WM_LBUTTONDOWN (MK_LBUTTON)
+    System.Threading.Thread.Sleep(60);
+    PostMessage(alvo, 0x0202, IntPtr.Zero, pos);          // WM_LBUTTONUP
+    System.Text.StringBuilder sb = new System.Text.StringBuilder(128);
+    GetClassName(alvo, sb, 128);
+    return sb.ToString();
+  }
+
   public static bool EstaNaFrente(IntPtr h) {
     IntPtr f = GetForegroundWindow();
     if (f == h) return true;
@@ -243,9 +276,16 @@ while ($true) {
         Responder ([ordered]@{ id = $id; ok = $true; caminho = [string]$c.caminho })
       }
       "clicar" {
-        if (-not [AliberTela]::EstaNaFrente($h)) { throw "O PDV+ saiu da frente antes do clique." }
-        [AliberTela]::Clicar([int]$c.x, [int]$c.y); Start-Sleep -Milliseconds 120
-        Responder ([ordered]@{ id = $id; ok = $true })
+        if ($h -eq [IntPtr]::Zero) { throw "O PDV+ nao esta aberto." }
+        if ($c.modo -eq "real") {
+          # clique de mouse de verdade (precisa que nada esteja por cima do PDV+ no ponto do clique)
+          if (-not [AliberTela]::EstaNaFrente($h)) { throw "O PDV+ saiu da frente antes do clique." }
+          [AliberTela]::Clicar([int]$c.x, [int]$c.y); $classe = "real"
+        } else {
+          $classe = [AliberTela]::ClicarMensagem($h, [int]$c.x, [int]$c.y)
+        }
+        Start-Sleep -Milliseconds 150
+        Responder ([ordered]@{ id = $id; ok = $true; alvo = $classe })
       }
       "teclas" {
         if (-not [AliberTela]::EstaNaFrente($h)) { throw "O PDV+ saiu da frente antes de digitar." }
