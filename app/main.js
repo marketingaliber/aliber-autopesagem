@@ -54,7 +54,11 @@ function prepararAtualizacao() {
 const webPrefs = { preload: path.join(here, "preload.cjs"), contextIsolation: true, nodeIntegration: false, sandbox: true };
 
 function abrirQuiosque() {
-  if (quiosque && !quiosque.isDestroyed()) { quiosque.show(); quiosque.focus(); return; }
+  if (quiosque && !quiosque.isDestroyed()) {
+    quiosque.restore(); quiosque.show();
+    if (!process.env.ALIBER_DEV) quiosque.setFullScreen(true);
+    vidro.preparar(); quiosque.focus(); return;
+  }
   const d = screen.getPrimaryDisplay();
   quiosque = new BrowserWindow({
     x: d.bounds.x, y: d.bounds.y, width: d.bounds.width, height: d.bounds.height,
@@ -110,7 +114,9 @@ function abrirPainel() {
     icon: ICONE, backgroundColor: "#f3f5f9", webPreferences: webPrefs, show: false,
   });
   painel.setMenuBarVisibility(false);
-  painel.once("ready-to-show", () => painel.show());
+  // o quiosque fica sempre por cima: o painel precisa ficar acima dele para o atendente/técnico conseguir usar
+  painel.setAlwaysOnTop(true, "screen-saver", 1);
+  painel.once("ready-to-show", () => { painel.show(); painel.focus(); });
   painel.loadFile(path.join(here, "..", "panel", "painel.html"));
   painel.on("closed", () => { painel = null; });
 }
@@ -144,6 +150,7 @@ app.whenReady().then(() => {
   canal("painel:estado", () => srv.painel());
   canal("painel:abrirQuiosque", () => abrirQuiosque());
   canal("quiosque:abrirPainel", () => abrirPainel());
+  canal("quiosque:minimizar", () => { if (quiosque) { quiosque.setFullScreen(false); quiosque.setAlwaysOnTop(false); quiosque.minimize(); } });
   canal("quiosque:codigo", (c) => { srv.codigo(String(c || "").slice(0, 64)); return true; });
   canal("fila:resolver", (id, comanda) => srv.fila.resolverPendente(id, comanda));
   canal("fila:repetir", (id) => srv.fila.repetir(id));

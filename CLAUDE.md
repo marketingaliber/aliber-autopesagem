@@ -38,7 +38,8 @@ não programa: explique em português simples, com passo a passo, e entregue sem
 - `core/leitor.js` leitor serial (COM virtual, recomendado: não "digita" durante o robô); modo teclado é lido
   em `panel/quiosque.html` (teclas < 60 ms + Enter). Ctrl+Shift+P no quiosque abre o painel.
 - `core/servico.js` liga tudo; catálogo relido a cada 2 min e quando aparece código de produto desconhecido.
-- `app/main.js` quiosque (tela cheia) + painel (bandeja / Ctrl+Shift+P); `panel/painel.*` pedidos, pendentes,
+- `app/main.js` quiosque (tela cheia, sempre por cima, FORA das capturas de tela: no computer use não aparece) +
+  painel (bandeja / Ctrl+Shift+P, abre ACIMA do quiosque); Ctrl+Shift+M minimiza o quiosque (técnico); `panel/painel.*` pedidos, pendentes,
   histórico, teste (simula código e peso), técnico (senha: configurações e versão).
 
 ## Robô na tela do PDV+ (a fazer)
@@ -61,6 +62,9 @@ não programa: explique em português simples, com passo a passo, e entregue sem
 ## Versões (igual ao Aliber Etiquetas)
 - Repositório público `marketingaliber/aliber-autopesagem` (código + instaladores). Sem aviso de versão nova:
   o técnico troca em Painel > Técnico (senha do Aliber Print, hash em core/marca.json).
+- Wine quebrou no ambiente em 12/2026 (free(): invalid pointer mesmo com TMPDIR): o teste 0.1.x saiu com
+  `ferramentas/instalador.nsi` (NSIS puro, instala em %LOCALAPPDATA%\Programs, sem electron-updater; makensis do
+  cache do electron-builder). Para o fluxo oficial de versões, gerar com electron-builder quando o wine funcionar.
 - Publicar: aumentar version; commit/push; `WINEDEBUG=-all npx electron-builder --win nsis --x64 --publish never`;
   ramo `versao-X.Y.Z` com `AliberAutopesagem-Instalador.exe`, `.blockmap`, `latest.yml`, `NOTAS.md`; o dono roda
   Actions > Publicar versão (.github/workflows/publicar.yml).

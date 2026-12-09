@@ -1,7 +1,7 @@
 {
   "name": "aliber-autopesagem",
   "productName": "Aliber Autopesagem",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Autopesagem self-service da Aliber Informática / Sistemas para clientes do PDV+",
   "author": "Aliber Informática / Sistemas",
   "private": true,

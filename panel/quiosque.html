@@ -104,6 +104,7 @@ function desenhar(e) {
 let buf = "", ultTecla = 0;
 document.addEventListener("keydown", (ev) => {
   if (ev.ctrlKey && ev.shiftKey && ev.key.toLowerCase() === "p") { ev.preventDefault(); window.aliber.abrirPainel(); return; }
+  if (ev.ctrlKey && ev.shiftKey && ev.key.toLowerCase() === "m") { ev.preventDefault(); window.aliber.minimizar(); return; }
   if (ev.key === "F11") return;
   ev.preventDefault();
   const agora = performance.now();
