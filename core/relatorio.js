@@ -30,7 +30,7 @@ export function gerarRelatorio({ pastaDados, destino, versao, cfg, painel, fila 
   t += linha();
   t += linha("SITUAÇÃO AGORA");
   t += linha(`  Quiosque: ${painel.quiosque.frase}   Balança: ${painel.balanca.estado}${painel.balanca.erro ? " (" + painel.balanca.erro + ")" : ""}`);
-  t += linha(`  Robô: ${painel.robo.pausado ? "PARADO - " + painel.robo.pausado : painel.robo.ocupado ? "lançando" : "pronto"}${painel.robo.esperandoQuiosque ? " (esperando o quiosque ficar livre)" : ""}`);
+  t += linha(`  Robô: ${painel.robo.pausado ? "PARADO - " + painel.robo.pausado : painel.robo.ocupado ? "lançando" : "pronto"}${painel.robo.esperandoQuiosque ? " (esperando o quiosque ficar livre: " + (painel.robo.motivoEspera || "?") + ")" : ""}`);
   t += linha(`  Último erro do robô: ${painel.robo.ultimoErro || "-"}`);
   t += linha(`  Catálogo do PDV+: ${painel.catalogo ? `${painel.catalogo.produtos} produtos, ${painel.catalogo.codigosBarras} códigos de barras, ${painel.catalogo.comandas} comandas` : "não lido"}${painel.erroCatalogo ? " - " + painel.erroCatalogo : ""}`);
   t += linha(`  Pedidos: ${Object.entries(painel.contagem).map(([k, v]) => `${k} ${v}`).join(", ") || "nenhum"}`);

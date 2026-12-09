@@ -93,6 +93,12 @@ export function acharTexto(tela, alvo, { acima = Infinity, abaixo = -Infinity } 
   return null;
 }
 
+/** Converte letras que o OCR confunde com dígitos. */
+export function digitosOcr(t) {
+  const m = { O: "0", Q: "0", D: "0", I: "1", L: "1", T: "1", "|": "1", Z: "2", S: "5", G: "6", B: "8" };
+  return String(t).toUpperCase().split("").map((c) => m[c] ?? c).join("").replace(/\D/g, "");
+}
+
 /** Em que tela o PDV+ está. */
 export function reconhecer(tela) {
   const j = tela.janela || { x: 0, y: 0, escala: 1 };
@@ -104,8 +110,13 @@ export function reconhecer(tela) {
   if (tem("Descartar e sair")) return { tela: "descartar" };
   if (tem("Quantidade") && tem("CONFIRMAR")) return { tela: "quantidade" };
   for (const l of tela.linhas || []) {
-    const m = norm(l.t).match(/^COMANDA (\d+)/);
-    if (m && l.p?.[0] && l.p[0].y < topo) return { tela: "comanda", numero: Number(m[1]), titulo: acharTexto(tela, "Comanda") };
+    // o OCR às vezes troca dígito por letra parecida (6 vira G, 0 vira O, 1 vira l...) ou cola "Comanda6"
+    // "COMANDAS" (título da lista) não pode virar "Comanda 5": colado ao título só vale se começar com dígito
+    const m = norm(l.t).match(/^COMANDA(?: ([0-9OQDILTZSGB|]{1,5})|([0-9][0-9OQDILTZSGB|]{0,4}))(?![A-Z0-9])/);
+    if (m && l.p?.[0] && l.p[0].y < topo) {
+      const numero = Number(digitosOcr(m[1] || m[2]));
+      if (numero > 0) return { tela: "comanda", numero, titulo: acharTexto(tela, "Comanda") || { x: l.p[0].x, cy: Math.round(l.p[0].y + l.p[0].h / 2) } };
+    }
   }
   const titulo = tem("Comandas", { acima: topo });
   if (titulo && (tem("Identificador") || tem("Buscar"))) {
@@ -146,9 +157,16 @@ export function executorTelaPdv({ ajudante = new AjudanteTela(), registrar = () 
   // TRILHA: passo a passo do lançamento atual (o que o robô fez e o que viu), para o relatório do suporte
   let trilha = [];
   let fotografou = false;
+  let salvou = false;
   const anotar = (passo, extra = {}) => { trilha.push({ em: new Date().toISOString().slice(11, 23), passo, ...extra }); if (trilha.length > 200) trilha.shift(); };
   const ler = async () => {
-    const r = await aj.cmd({ cmd: "ocr" });
+    let r = await aj.cmd({ cmd: "ocr" });
+    if (!r.ok && /minimizada/i.test(r.erro || "")) {
+      anotar("pdv-minimizado", {});
+      await aj.cmd({ cmd: "frente" });
+      await pausa(600);
+      r = await aj.cmd({ cmd: "ocr" });
+    }
     if (!r.ok) { anotar("ocr-falhou", { erro: r.erro }); throw new Error(r.erro); }
     r.tela = reconhecer(r);
     anotar("leu", { tela: r.tela.tela + (r.tela.numero ? " " + r.tela.numero : "") + (r.tela.aviso ? " " + r.tela.aviso : ""), textos: (r.linhas || []).slice(0, 14).map((l) => l.t).join(" | ").slice(0, 400) });
@@ -269,10 +287,17 @@ export function executorTelaPdv({ ajudante = new AjudanteTela(), registrar = () 
     async lancar(pedido) {
       trilha = []; fotografou = false;
       anotar("inicio", { comanda: pedido.comanda, itens: passosDoPedido(pedido).map((p) => p.termo + (p.kg != null ? " " + p.mostra + "kg" : "")).join(", ") });
+      salvou = false;
       try { await this._lancar(pedido); anotar("fim-ok"); }
-      catch (e) {
+      catch (e0) {
+        let e = e0;
         anotar("erro", { msg: e.message });
         const foto = await fotografar("erro");
+        if (!(e instanceof ErroRobo) && !salvou) {
+          // erro inesperado antes do CTRL+S: nada foi gravado no PDV+; sai da comanda sem salvar
+          const limpo = await descartar();
+          e = new ErroRobo(`Erro no robô: ${e0.message}.` + (limpo ? " Nada foi lançado." : " Não consegui sair da comanda sem salvar: confira o PDV+."), { nadaLancado: limpo, pausar: !limpo });
+        }
         e.trilha = trilha.slice(); e.foto = e.foto || foto;
         throw e;
       }
@@ -307,11 +332,22 @@ export function executorTelaPdv({ ajudante = new AjudanteTela(), registrar = () 
       try { t = await irParaLista(); }
       catch (e) { if (e instanceof ErroRobo) throw e; throw new ErroRobo("Não consegui ler a tela do PDV+: " + e.message, { nadaLancado: true }); }
 
-      // abrir a comanda
-      await clicar(t.tela.campo.cx, t.tela.campo.cy);
-      await pausa(300);
-      await teclas("ctrl+a");
-      await texto(String(numero));
+      // abrir a comanda: clica no campo, digita e CONFERE que o número apareceu no campo antes do Enter
+      let digitou = false;
+      for (let tentativa = 0; tentativa < 2 && !digitou; tentativa++) {
+        const alvo = tentativa === 0 ? t.tela.campo : (acharTexto(t, "Identificador") || t.tela.campo);
+        await clicar(alvo.cx, alvo.cy);
+        await pausa(350);
+        await teclas("ctrl+a", "back");
+        await texto(String(numero));
+        await pausa(400);
+        const v = await ler();
+        const b = acharTexto(v, "Buscar");
+        digitou = (v.linhas || []).some((l) => (l.p || []).some((p) => digitosOcr(p.t) === String(numero) && (!b || Math.abs(p.y + p.h / 2 - b.cy) < 40 * (v.janela.escala || 1))));
+        if (!digitou) anotar("numero-nao-apareceu", { tentativa });
+        t = v;
+      }
+      if (!digitou) throw new ErroRobo(`Digitei a comanda ${numero}, mas o número não apareceu no campo Identificador do PDV+.`, { nadaLancado: true });
       await teclas("enter");
       t = await esperarTela((x) => (x.tela.tela === "comanda" && x.tela.numero === numero) || x.tela.tela === "aviso", 6000);
       if (!t) await falharAntesDeSalvar(`A comanda ${numero} não abriu.`);
@@ -329,6 +365,7 @@ export function executorTelaPdv({ ajudante = new AjudanteTela(), registrar = () 
       }
 
       // salvar
+      salvou = true;
       await teclas("ctrl+s");
       t = await esperarTela((x) => x.tela.tela === "lista", 8000);
       if (!t) throw new ErroRobo(`Apertei CTRL+S na comanda ${numero}, mas o PDV+ não voltou para a lista. Confira a comanda.`, { nadaLancado: false, pausar: true });

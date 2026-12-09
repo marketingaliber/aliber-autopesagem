@@ -315,6 +315,10 @@ teste("Tela PDV+: reconhece lista, comanda, quantidade e avisos", () => {
   pdv.tela = "quantidade"; assert.equal(t().tela, "quantidade");
   pdv.tela = "comanda"; pdv.aviso("Comanda não encontrada."); assert.equal(t().aviso, "comanda-nao-encontrada");
   pdv.tela = "inicio"; assert.equal(t().tela, "inicio");
+  // OCR trocando dígito por letra
+  const tit = (txt) => reconhecer({ janela: { y: 41, escala: 1 }, linhas: [{ t: txt, p: [{ t: txt.split(" ")[0], x: 90, y: 60, w: 70, h: 16 }] }] });
+  assert.equal(tit("Comanda G").numero, 6); assert.equal(tit("Comanda 1O Aberta").numero, 10); assert.equal(tit("Comanda6").numero, 6);
+  assert.notEqual(tit("Comandas").tela, "comanda");
 });
 
 teste("Robô PDV+: prato (kg) + 2 bebidas, começando na tela inicial, salva na comanda certa", async () => {
@@ -350,6 +354,26 @@ teste("Robô PDV+: PDV+ parado dentro de outra comanda = não mexe e avisa", asy
   const e = await comTempoReal(() => ex.lancar(pedidoPdv()).then(() => null, (x) => x));
   assert.ok(e instanceof ErroRobo); assert.equal(e.nadaLancado, true); assert.equal(e.pausar, true);
   assert.equal(pdv.itens.length, 1); assert.equal(pdv.tela, "comanda");
+});
+
+teste("Robô PDV+: erro inesperado antes do CTRL+S = sai sem salvar e conta como nada lançado", async () => {
+  const pdv = new PdvFalso({ produtos: PRODUTOS });
+  const aj = pdv.ajudante();
+  const cmd = aj.cmd;
+  aj.cmd = async (c) => { if (c.cmd === "texto" && c.t === "ALMOÇO") throw new Error("ajudante caiu"); return cmd(c); };
+  const ex = executorTelaPdv({ ajudante: aj, fator: 0.01 });
+  const e = await comTempoReal(() => ex.lancar(pedidoPdv()).then(() => null, (x) => x));
+  assert.ok(e instanceof ErroRobo); assert.equal(e.nadaLancado, true); assert.ok(e.trilha.length > 3);
+  assert.equal(pdv.tela, "lista"); assert.deepEqual(pdv.salvos, {});
+});
+
+teste("Robô: \"Lançar agora\" passa na frente da espera pelo quiosque livre", async () => {
+  const f = new Fila(pasta()); const a = f.adicionar({ ...pedidoTeste }); const b = f.adicionar({ ...pedidoTeste, comanda: 9 });
+  let lancou = [];
+  const r = new Robo({ fila: f, podeUsarTela: () => false, motivoOcupado: () => "balança não está vazia", executor: { usaTela: true, async lancar(i) { lancou.push(i.comanda); } },
+    conferencia: { async antes() { return { itens: [] }; }, async depois() { return { ok: true }; } } });
+  await r.ciclo(); assert.equal(r.estado().motivoEspera, "balança não está vazia"); assert.deepEqual(lancou, []);
+  r.lancarAgora(b); await r.ciclo(); assert.deepEqual(lancou, [9]); assert.equal(f.get(a).status, "aguardando");
 });
 
 teste("Robô PDV+: PDV+ fechado = para e avisa", async () => {

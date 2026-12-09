@@ -61,6 +61,13 @@ não programa: explique em português simples, com passo a passo, e entregue sem
   foto, mostra a tela reconhecida) e "Gerar relatório para o suporte" (`core/relatorio.js` → .zip na Área de
   Trabalho com relatorio.txt, fila.json, config.json, registros e fotos). Pedido "aguardando" mostra `ultimoErro`
   e a tentativa; cartão Robô mostra "esperando o quiosque ficar livre" (`esperandoQuiosque`).
+- 0.2.4 (relatório do dono 09/12): depois do robô o Windows deixava o FOCO no PDV+ e as bipadas (leitor em modo
+  teclado) iam para o PDV+ → pratos viravam pendentes. Agora `focarQuiosque` (main.js) devolve o foco após o robô e
+  a cada 2 s (vigia), usando o ajudante (`focar` hwnd, truque do Alt) se o Electron não conseguir. OCR do título
+  aceita letra no lugar de dígito (`digitosOcr`: G=6, O=0, l=1...), mas "COMANDAS" não vira comanda 5. Antes do
+  Enter o robô confere que o número apareceu no campo Identificador. Erro genérico antes do CTRL+S = descarta +
+  nadaLancado. "Minimizada" = restaura e lê de novo. Painel mostra o MOTIVO da espera (`motivoOcupado`) e botão
+  "Lançar agora" (ignora a espera só para aquele pedido); espera > 60 s vai para o registro (`robo-esperando`).
 - Comanda 1 do PC do dono ficou com itens de teste (ALMOÇO 0,452 + FANTA 2L): o dono cancela.
 - UMA TELA SÓ, sem hardware (pedido do dono): MODO VIDRO (app/main.js `vidro`). Quiosque sempre por cima,
   em tela cheia, `setContentProtection` (fora das capturas: o OCR enxerga o PDV+ por baixo). Durante o

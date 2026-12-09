@@ -42,7 +42,7 @@ function desenhar(s) {
   $("#cartoes").innerHTML = [
     ["Quiosque", esc(s.quiosque.frase)],
     ["Balança", `<span class="${["erro", "sem-resposta", "desconectada"].includes(b.estado) ? "erro" : "ok"}">${esc(balTxt)}</span>`],
-    ["Robô", s.robo.pausado ? `<span class="erro">parado</span>` : s.robo.ocupado ? "lançando…" : s.robo.esperandoQuiosque ? `<span class="aviso">esperando o quiosque ficar livre</span>` : `<span class="ok">pronto</span> <small>(${esc(s.robo.modo)})</small>`],
+    ["Robô", s.robo.pausado ? `<span class="erro">parado</span>` : s.robo.ocupado ? "lançando…" : s.robo.esperandoQuiosque ? `<span class="aviso">esperando o quiosque ficar livre</span>${s.robo.motivoEspera ? `<br><small>${esc(s.robo.motivoEspera)}</small>` : ""}` : `<span class="ok">pronto</span> <small>(${esc(s.robo.modo)})</small>`],
     ["Na fila", `${(c.aguardando || 0) + (c.lancando || 0)}`],
     ["Para conferir", `<span class="${(c.erro || 0) + (c.duvida || 0) ? "erro" : ""}">${(c.erro || 0) + (c.duvida || 0)}</span>`],
     ["Self-service", s.produtoKg ? `${esc(s.produtoKg.nome)} · ${brl(s.produtoKg.preco)}/kg` : `<span class="erro">não configurado</span>`],
@@ -58,7 +58,7 @@ function desenhar(s) {
   $("#fila").innerHTML = fila.length ? `<table><tr><th>Quando</th><th>Comanda</th><th>Itens</th><th>Situação</th><th></th></tr>${fila.map((i) => `
     <tr><td>${hora(i.criadoEm)}</td><td><b>${esc(i.comanda)}</b></td><td>${itensTxt(i)}</td>
     <td><span class="tag ${i.status}">${NOMES[i.status] || i.status}</span>${i.tentativas ? ` <small>tentativa ${i.tentativas}</small>` : ""}${i.erro || i.ultimoErro ? `<br><small class="${i.erro ? "" : "aviso"}">${i.erro ? "" : "Último erro: "}${esc(i.erro || i.ultimoErro)}</small>` : ""}</td>
-    <td>${["erro", "duvida"].includes(i.status) ? `<button class="b" data-a="repetir" data-id="${i.id}">Lançar de novo</button> <button class="b" data-a="confirmar" data-id="${i.id}">Já está no PDV+</button> <button class="b per" data-a="descartar" data-id="${i.id}">Descartar</button>` : ""}</td></tr>`).join("")}</table>` : `<div class="vazio">Fila vazia.</div>`;
+    <td>${i.status === "aguardando" && s.robo.modo === "pdv" ? `<button class="b" data-a="agora" data-id="${i.id}">Lançar agora</button> ` : ""}${["erro", "duvida"].includes(i.status) ? `<button class="b" data-a="repetir" data-id="${i.id}">Lançar de novo</button> <button class="b" data-a="confirmar" data-id="${i.id}">Já está no PDV+</button> <button class="b per" data-a="descartar" data-id="${i.id}">Descartar</button>` : ""}</td></tr>`).join("")}</table>` : `<div class="vazio">Fila vazia.</div>`;
 
   $("#historico").innerHTML = s.historico.length ? `<table><tr><th>Quando</th><th>Comanda</th><th>Itens</th><th>Situação</th></tr>${s.historico.map((i) => `
     <tr><td>${hora(i.atualizadoEm)}</td><td>${esc(i.comanda ?? "-")}</td><td>${itensTxt(i)}</td><td><span class="tag ${i.status}">${NOMES[i.status]}</span>${i.conferidoPor ? " <small>(atendente)</small>" : ""}</td></tr>`).join("")}</table>` : `<div class="vazio">Nada ainda.</div>`;
@@ -71,6 +71,7 @@ document.addEventListener("click", (e) => {
   const a = b.dataset.a;
   if (a === "retomar") agir(() => A.retomarRobo());
   if (a === "relatorio") gerarRelatorio();
+  if (a === "agora" && confirm("Lançar este pedido agora? O robô vai usar o PDV+ mesmo com alguém no quiosque: peça para ninguém bipar por alguns segundos.")) agir(() => A.lancarAgora(id));
   if (a === "resolver") agir(() => A.resolver(id, document.querySelector(`[data-cmd="${id}"]`).value));
   if (a === "repetir" && confirm("Confira no PDV+ se os itens NÃO estão na comanda. Lançar de novo?")) agir(() => A.repetir(id));
   if (a === "confirmar") agir(() => A.confirmar(id));

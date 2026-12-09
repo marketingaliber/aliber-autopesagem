@@ -125,8 +125,24 @@ const vidro = {
     }
     if (this.painelEscondido && painel && !painel.isDestroyed()) { painel.showInactive(); }
     this.painelEscondido = false;
+    // o Windows pode deixar o foco do teclado no PDV+: aí as bipadas iriam para o PDV+. Devolve à força.
+    setTimeout(() => focarQuiosque(), 150);
   },
 };
+
+const hwndDe = (w) => { try { const b = w.getNativeWindowHandle(); return b.length >= 8 ? b.readBigUInt64LE(0).toString() : String(b.readUInt32LE(0)); } catch { return null; } };
+
+async function focarQuiosque() {
+  if (!quiosque || quiosque.isDestroyed() || !quiosque.isVisible() || quiosque.isMinimized() || vidro.ligado) return;
+  if (painel && !painel.isDestroyed() && painel.isFocused()) return;   // atendente/técnico usando o painel
+  if (quiosque.isFocused()) return;
+  quiosque.focus();
+  await new Promise((r) => setTimeout(r, 120));
+  if (!quiosque.isFocused()) {
+    const h = hwndDe(quiosque);
+    if (h) await srv?.focarJanela(h);
+  }
+}
 
 function abrirPainel() {
   if (painel && !painel.isDestroyed()) { painel.show(); painel.focus(); return; }
@@ -179,6 +195,7 @@ app.whenReady().then(() => {
   canal("fila:descartar", (id, motivo) => srv.fila.descartar(id, motivo));
   canal("robo:pausar", () => srv.robo.pausar("Pausado pelo atendente"));
   canal("robo:retomar", () => srv.robo.retomar());
+  canal("robo:lancarAgora", (id) => srv.robo.lancarAgora(id));
   canal("balanca:liberar", () => srv.prato.liberar());
   canal("robo:diagnosticar", async () => {
     const r = await srv.diagnosticarRobo();
@@ -227,6 +244,9 @@ app.whenReady().then(() => {
     return atualizacao.instalarVersao(String(versao));
   });
   canal("versoes:estado", () => atualizacao.estado);
+
+  // vigia do foco: o quiosque precisa ter o teclado (o leitor de código no modo teclado "digita" nele)
+  setInterval(() => { if (!srv?.robo?.ocupado) focarQuiosque().catch(() => {}); }, 2000);
 
   // o quiosque abre primeiro: se algo falhar ao ligar balança/leitor/robô, a tela aparece mesmo assim
   abrirQuiosque();

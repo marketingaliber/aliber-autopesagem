@@ -224,6 +224,12 @@ while ($true) {
         $l = Ler-Tela $i.x $i.y $i.w $i.h
         Responder ([ordered]@{ id = $id; ok = $true; janela = $i; linhas = $l })
       }
+      "focar" {
+        $alvo = [IntPtr]([long]$c.hwnd)
+        $ok = $false
+        for ($i = 0; $i -lt 3 -and -not $ok; $i++) { $ok = [AliberTela]::Frente($alvo); if (-not $ok) { Start-Sleep -Milliseconds 200 } }
+        Responder ([ordered]@{ id = $id; ok = $ok })
+      }
       "foto" {
         if ($h -eq [IntPtr]::Zero) { throw "O PDV+ nao esta aberto." }
         $i = Info-Janela $h

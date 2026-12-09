@@ -23,6 +23,7 @@ contextBridge.exposeInMainWorld("aliber", {
   descartar: (id, motivo) => chamar("fila:descartar", id, motivo),
   pausarRobo: () => chamar("robo:pausar"),
   retomarRobo: () => chamar("robo:retomar"),
+  lancarAgora: (id) => chamar("robo:lancarAgora", id),
   liberarBalanca: () => chamar("balanca:liberar"),
   diagnosticarRobo: () => chamar("robo:diagnosticar"),
   gerarRelatorio: () => chamar("relatorio:gerar"),

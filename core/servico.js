@@ -41,7 +41,7 @@ export class Servico extends EventEmitter {
       registrar: (ev, d) => dados.registrar(ev, d),
     });
     this.executorFixo = executor; this.conferenciaFixa = conferencia;
-    this.robo = new Robo({ fila: this.fila, ...this.montarRobo(), vidro, podeUsarTela: () => this.quiosqueLivre(), registrar: (ev, d) => dados.registrar(ev, d) });
+    this.robo = new Robo({ fila: this.fila, ...this.montarRobo(), vidro, podeUsarTela: () => this.quiosqueLivre(), motivoOcupado: () => this.motivoOcupado(), registrar: (ev, d) => dados.registrar(ev, d) });
     this.leitor.on("codigo", (c) => this.codigo(c));
   }
 
@@ -60,11 +60,20 @@ export class Servico extends EventEmitter {
    * então só com o quiosque na tela inicial (ou "Registrado!"), balança vazia e 3 s sem nenhum evento.
    * Com o leitor em modo serial a bipada não passa pelo teclado, mas a regra continua (é rápido e mais seguro).
    */
-  quiosqueLivre() {
+  quiosqueLivre() { return !this.motivoOcupado(); }
+
+  /** Por que o robô não pode usar a tela agora (null = pode). Aparece no painel e no relatório. */
+  motivoOcupado() {
     const f = this.fluxo;
     const sit = f.sit || { estado: "vazia" };
-    const livre = (f.fase === "inicio" || f.fase === "concluido") && (sit.estado === "vazia" || (sit.estado === "travada" && sit.vazia));
-    return livre && Date.now() - f.ultimaAtividade > 3000;
+    if (!(f.fase === "inicio" || f.fase === "concluido")) return `cliente usando o quiosque (${f.fase})`;
+    if (!(sit.estado === "vazia" || (sit.estado === "travada" && sit.vazia))) {
+      const b = this.balanca.status();
+      return `balança não está vazia (${sit.estado}; leitura ${b.estado}${b.kg != null ? " " + b.kg + " kg" : ""}${b.semLeitura ? ", sem leitura" : ""})`;
+    }
+    const parado = Date.now() - f.ultimaAtividade;
+    if (parado <= 3000) return `quiosque mexido há ${(parado / 1000).toFixed(1)} s`;
+    return null;
   }
 
   iniciar() {
@@ -124,6 +133,12 @@ export class Servico extends EventEmitter {
     if (antiga.robo.modo !== this.cfg.robo.modo) this.robo.trocar(this.montarRobo());
     if (antiga.pastaPdv !== this.cfg.pastaPdv) this.atualizarCatalogo().catch(() => {});
     return this.cfg;
+  }
+
+  /** Traz o quiosque de volta para frente com foco (depois do robô o Windows pode deixar o foco no PDV+). */
+  async focarJanela(hwnd) {
+    if (!this.ajudante || process.platform !== "win32") return false;
+    try { const r = await this.ajudante.cmd({ cmd: "focar", hwnd: String(hwnd) }, 8000); return !!r.ok; } catch { return false; }
   }
 
   /** Diagnóstico do robô: mostra o que ele enxerga no PDV+ agora, sem clicar nem digitar. */

@@ -60,8 +60,9 @@ export function conferenciaPdv(pastaPdv, { ler = itensDaComanda, tempoLimiteMs =
 export const conferenciaSimulada = { async antes() { return { itens: [] }; }, async depois() { return { ok: true, faltam: [], novos: [] }; } };
 
 export class Robo {
-  constructor({ fila, executor, conferencia, registrar = () => {}, intervaloMs = 1000, vidro = null, podeUsarTela = () => true }) {
-    Object.assign(this, { fila, executor, conferencia, registrar, intervaloMs, vidro, podeUsarTela });
+  constructor({ fila, executor, conferencia, registrar = () => {}, intervaloMs = 1000, vidro = null, podeUsarTela = () => true, motivoOcupado = () => null }) {
+    Object.assign(this, { fila, executor, conferencia, registrar, intervaloMs, vidro, podeUsarTela, motivoOcupado });
+    this.forcar = null; this.esperaDesde = 0; this.motivoEspera = null;
     this.ocupado = false; this.pausado = null; this.timer = null; this.atual = null; this.ultimoErro = null; this.esperandoQuiosque = false;
   }
 
@@ -71,7 +72,10 @@ export class Robo {
   retomar() { this.pausado = null; }
   trocar({ executor, conferencia }) { if (executor) this.executor = executor; if (conferencia) this.conferencia = conferencia; }
 
-  estado() { return { ocupado: this.ocupado, pausado: this.pausado, atual: this.atual, ultimoErro: this.ultimoErro, modo: this.executor?.nome || "?", esperandoQuiosque: this.esperandoQuiosque }; }
+  estado() { return { ocupado: this.ocupado, pausado: this.pausado, atual: this.atual, ultimoErro: this.ultimoErro, modo: this.executor?.nome || "?", esperandoQuiosque: this.esperandoQuiosque, motivoEspera: this.esperandoQuiosque ? this.motivoEspera : null }; }
+
+  /** Atendente mandou lançar agora (ignora a espera pelo quiosque livre, só para este pedido). */
+  lancarAgora(id) { this.forcar = id; this.retomar(); }
 
   /** Pedidos com erro "seguro" voltam para a fila sozinhos, até 3 tentativas. */
   reagendar() {
@@ -86,11 +90,22 @@ export class Robo {
   async ciclo() {
     if (this.ocupado || this.pausado) return;
     this.reagendar();
-    const item = this.fila.proximo();
-    if (!item) return;
+    const forcado = this.forcar ? this.fila.get(this.forcar) : null;
+    const item = forcado && forcado.status === "aguardando" ? forcado : this.fila.proximo();
+    if (!item) { this.esperandoQuiosque = false; return; }
     // robô que usa a tela do PDV+ só trabalha com o quiosque livre (ninguém pesando ou bipando)
-    this.esperandoQuiosque = !!(this.executor.usaTela && !this.podeUsarTela());
-    if (this.esperandoQuiosque) return;
+    this.esperandoQuiosque = !!(this.executor.usaTela && item !== forcado && !this.podeUsarTela());
+    if (this.esperandoQuiosque) {
+      this.motivoEspera = this.motivoOcupado();
+      if (!this.esperaDesde) this.esperaDesde = Date.now();
+      if (Date.now() - this.esperaDesde > 60000 && (!this.ultimoRegistroEspera || Date.now() - this.ultimoRegistroEspera > 60000)) {
+        this.ultimoRegistroEspera = Date.now();
+        this.registrar("robo-esperando", { motivo: this.motivoEspera, desde: new Date(this.esperaDesde).toISOString() });
+      }
+      return;
+    }
+    this.esperaDesde = 0;
+    if (item === forcado) this.forcar = null;
     this.ocupado = true; this.atual = item.id;
     try { await this.processar(item); } finally { this.ocupado = false; this.atual = null; }
   }
