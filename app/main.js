@@ -104,8 +104,11 @@ const vidro = {
     quiosque.setAlwaysOnTop(true, "screen-saver");
     quiosque.setContentProtection(true);          // Windows 10 2004+: fora das capturas de tela (o robô vê o PDV+)
   },
+  painelEscondido: false,
   ligar() {
     this.ligado = true;
+    // o painel fica por cima de tudo e aparece nas fotos de tela: some enquanto o robô trabalha
+    if (painel && !painel.isDestroyed() && painel.isVisible()) { this.painelEscondido = true; painel.hide(); }
     if (!quiosque || quiosque.isDestroyed()) return;
     quiosque.setIgnoreMouseEvents(true);           // cliques atravessam para o PDV+
     quiosque.setFocusable(false);                  // o teclado do robô vai para o PDV+
@@ -113,12 +116,15 @@ const vidro = {
   },
   desligar() {
     this.ligado = false;
-    if (!quiosque || quiosque.isDestroyed()) return;
-    quiosque.setIgnoreMouseEvents(false);
-    quiosque.setFocusable(true);
-    quiosque.showInactive();
-    quiosque.focus();                              // o leitor (modo teclado) volta a "digitar" no quiosque
-    quiosque.webContents.send("vidro", false);
+    if (quiosque && !quiosque.isDestroyed()) {
+      quiosque.setIgnoreMouseEvents(false);
+      quiosque.setFocusable(true);
+      quiosque.showInactive();
+      quiosque.focus();                            // o leitor (modo teclado) volta a "digitar" no quiosque
+      quiosque.webContents.send("vidro", false);
+    }
+    if (this.painelEscondido && painel && !painel.isDestroyed()) { painel.showInactive(); }
+    this.painelEscondido = false;
   },
 };
 
@@ -143,7 +149,8 @@ function canal(nome, fn) {
   });
 }
 
-app.on("second-instance", () => abrirPainel());
+// abrir o atalho com o programa já rodando (ex.: quiosque fechado, programa na bandeja): volta o quiosque
+app.on("second-instance", () => abrirQuiosque());
 
 app.whenReady().then(() => {
   Menu.setApplicationMenu(null);
@@ -202,7 +209,9 @@ app.whenReady().then(() => {
   });
   canal("versoes:estado", () => atualizacao.estado);
 
-  srv.iniciar();
+  // o quiosque abre primeiro: se algo falhar ao ligar balança/leitor/robô, a tela aparece mesmo assim
+  abrirQuiosque();
+  try { srv.iniciar(); } catch (e) { console.error("[iniciar]", e); }
 
   tray = new Tray(ICONE);
   tray.setToolTip("Aliber Autopesagem");
@@ -213,8 +222,6 @@ app.whenReady().then(() => {
     { label: "Sair", click: () => app.quit() },
   ]));
   tray.on("click", () => abrirPainel());
-
-  abrirQuiosque();
 });
 
 app.on("before-quit", () => { try { srv?.parar(); } catch {} });

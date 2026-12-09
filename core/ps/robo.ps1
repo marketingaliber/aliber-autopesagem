@@ -71,8 +71,15 @@ public static class AliberTela {
     }
   }
 
+  [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+  [DllImport("user32.dll")] public static extern void SwitchToThisWindow(IntPtr h, bool alt);
+
   public static bool Frente(IntPtr h) {
-    if (IsIconic(h)) ShowWindow(h, 9);
+    if (IsIconic(h)) ShowWindow(h, 9); else ShowWindow(h, 5);
+    // O Windows só deixa um programa em segundo plano trazer outra janela para frente depois de uma tecla:
+    // um toque no Alt destrava (tecnica conhecida; o Alt sozinho nao faz nada no PDV+)
+    keybd_event(0x12, 0, 0, UIntPtr.Zero);
+    keybd_event(0x12, 0, 2, UIntPtr.Zero);
     IntPtr f = GetForegroundWindow();
     uint pid;
     uint t1 = GetWindowThreadProcessId(f, out pid);
@@ -81,10 +88,19 @@ public static class AliberTela {
     BringWindowToTop(h);
     bool ok = SetForegroundWindow(h);
     if (t1 != t2) AttachThreadInput(t2, t1, false);
-    return ok;
+    if (!EstaNaFrente(h)) { SwitchToThisWindow(h, true); System.Threading.Thread.Sleep(150); }
+    return EstaNaFrente(h);
   }
 
-  public static bool EstaNaFrente(IntPtr h) { return GetForegroundWindow() == h; }
+  // na frente = a janela em foco é do mesmo processo do PDV+ (o PDV+ pode ter mais de uma janela)
+  public static bool EstaNaFrente(IntPtr h) {
+    IntPtr f = GetForegroundWindow();
+    if (f == h) return true;
+    uint a, b;
+    GetWindowThreadProcessId(f, out a);
+    GetWindowThreadProcessId(h, out b);
+    return a != 0 && a == b;
+  }
 }
 "@
 
@@ -198,8 +214,7 @@ while ($true) {
       }
       "frente" {
         if ($h -eq [IntPtr]::Zero) { throw "O PDV+ nao esta aberto." }
-        [void][AliberTela]::Frente($h); Start-Sleep -Milliseconds 250
-        if (-not [AliberTela]::EstaNaFrente($h)) { [void][AliberTela]::Frente($h); Start-Sleep -Milliseconds 300 }
+        for ($i = 0; $i -lt 3 -and -not [AliberTela]::EstaNaFrente($h); $i++) { [void][AliberTela]::Frente($h); Start-Sleep -Milliseconds 300 }
         Responder ([ordered]@{ id = $id; ok = [AliberTela]::EstaNaFrente($h) })
       }
       "ocr" {
