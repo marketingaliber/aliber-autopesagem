@@ -29,6 +29,7 @@ function desenhar(s) {
   // faixas de alerta
   const f = [];
   if ((c0 => (c0.erro || 0) + (c0.duvida || 0))(s.contagem) || s.robo.ultimoErro) f.push(`<div class="faixa aviso">O robô teve erros. <button class="b" data-a="relatorio">Gerar relatório para o suporte</button></div>`);
+  if (s.modoTecnico?.ligado) f.push(`<div class="faixa aviso">Modo técnico: o quiosque está minimizado e o robô está esperando. Volta sozinho às ${hora(new Date(s.modoTecnico.voltaEm).toISOString())}. <button class="b" data-a="sair-tecnico">Voltar ao quiosque (Ctrl+Shift+M)</button></div>`);
   if (s.robo.pausado) f.push(`<div class="faixa erro">Robô parado: ${esc(s.robo.pausado)} <button class="b" data-a="retomar">Liberar robô</button></div>`);
   if (s.erroCatalogo) f.push(`<div class="faixa erro">${esc(s.erroCatalogo)}</div>`);
   if (!s.produtoKg) f.push(`<div class="faixa aviso">O produto do self-service não está configurado (Técnico) ou não foi encontrado no PDV+. O quiosque não pesa sem ele.</div>`);
@@ -49,16 +50,17 @@ function desenhar(s) {
   ].map(([t, v]) => `<div class="cartao"><b>${t}</b><span>${v}</span></div>`).join("");
 
   const pend = s.fila.filter((i) => i.status === "pendente");
-  $("#pendentes").innerHTML = pend.length ? `<table><tr><th>Quando</th><th>Itens</th><th>Comanda</th></tr>${pend.map((i) => `
+  $("#pendentes").innerHTML = pend.length ? `<div style="margin:4px 0 10px"><button class="b per" data-a="descartar-pendentes" data-n="${pend.length}">Descartar todas as pendências (${pend.length})</button></div><table><tr><th>Quando</th><th>Itens</th><th>Comanda</th></tr>${pend.map((i) => `
     <tr><td>${hora(i.criadoEm)}</td><td>${itensTxt(i)}</td>
     <td><input class="n" data-cmd="${i.id}" placeholder="nº"> <button class="b pri" data-a="resolver" data-id="${i.id}">Lançar</button>
     <button class="b per" data-a="descartar" data-id="${i.id}">Descartar</button></td></tr>`).join("")}</table>` : `<div class="vazio">Nenhum prato pendente.</div>`;
 
   const fila = s.fila.filter((i) => i.status !== "pendente");
-  $("#fila").innerHTML = fila.length ? `<table><tr><th>Quando</th><th>Comanda</th><th>Itens</th><th>Situação</th><th></th></tr>${fila.map((i) => `
+  const problemas = fila.filter((i) => ["erro", "duvida"].includes(i.status)).length;
+  $("#fila").innerHTML = fila.length ? `${problemas ? `<div style="margin:4px 0 10px"><button class="b per" data-a="descartar-problemas" data-n="${problemas}">Descartar todos os erros / conferir (${problemas})</button></div>` : ""}<table><tr><th>Quando</th><th>Comanda</th><th>Itens</th><th>Situação</th><th></th></tr>${fila.map((i) => `
     <tr><td>${hora(i.criadoEm)}</td><td><b>${esc(i.comanda)}</b></td><td>${itensTxt(i)}</td>
     <td><span class="tag ${i.status}">${NOMES[i.status] || i.status}</span>${i.tentativas ? ` <small>tentativa ${i.tentativas}</small>` : ""}${i.erro || i.ultimoErro ? `<br><small class="${i.erro ? "" : "aviso"}">${i.erro ? "" : "Último erro: "}${esc(i.erro || i.ultimoErro)}</small>` : ""}</td>
-    <td>${i.status === "aguardando" && s.robo.modo === "pdv" ? `<button class="b" data-a="agora" data-id="${i.id}">Lançar agora</button> ` : ""}${["erro", "duvida"].includes(i.status) ? `<button class="b" data-a="repetir" data-id="${i.id}">Lançar de novo</button> <button class="b" data-a="confirmar" data-id="${i.id}">Já está no PDV+</button> <button class="b per" data-a="descartar" data-id="${i.id}">Descartar</button>` : ""}</td></tr>`).join("")}</table>` : `<div class="vazio">Fila vazia.</div>`;
+    <td>${i.status === "aguardando" && s.robo.modo === "pdv" ? `<button class="b" data-a="agora" data-id="${i.id}">Lançar agora</button> ` : ""}${i.status === "aguardando" ? `<button class="b per" data-a="descartar" data-id="${i.id}">Descartar</button> ` : ""}${["erro", "duvida"].includes(i.status) ? `<button class="b" data-a="repetir" data-id="${i.id}">Lançar de novo</button> <button class="b" data-a="confirmar" data-id="${i.id}">Já está no PDV+</button> <button class="b per" data-a="descartar" data-id="${i.id}">Descartar</button>` : ""}</td></tr>`).join("")}</table>` : `<div class="vazio">Fila vazia.</div>`;
 
   $("#historico").innerHTML = s.historico.length ? `<table><tr><th>Quando</th><th>Comanda</th><th>Itens</th><th>Situação</th></tr>${s.historico.map((i) => `
     <tr><td>${hora(i.atualizadoEm)}</td><td>${esc(i.comanda ?? "-")}</td><td>${itensTxt(i)}</td><td><span class="tag ${i.status}">${NOMES[i.status]}</span>${i.conferidoPor ? " <small>(atendente)</small>" : ""}</td></tr>`).join("")}</table>` : `<div class="vazio">Nada ainda.</div>`;
@@ -76,7 +78,15 @@ document.addEventListener("click", (e) => {
   if (a === "repetir" && confirm("Confira no PDV+ se os itens NÃO estão na comanda. Lançar de novo?")) agir(() => A.repetir(id));
   if (a === "confirmar") agir(() => A.confirmar(id));
   if (a === "descartar" && confirm("Descartar este pedido? Ele não será lançado.")) agir(() => A.descartar(id, "descartado pelo atendente"));
+  if (a === "descartar-pendentes" && confirm(`Descartar TODAS as ${b.dataset.n} pendências (pratos sem comanda)?\n\nEles não serão lançados no PDV+ (ficam no histórico como descartados).`)) agir(() => A.descartarTodos("pendentes"));
+  if (a === "descartar-problemas" && confirm(`Descartar TODOS os ${b.dataset.n} pedidos com erro / para conferir?\n\nEles não serão lançados. Os que estão em "Conferir" podem ter entrado em parte no PDV+: confira as comandas.`)) agir(() => A.descartarTodos("problemas"));
+  if (a === "sair-tecnico") agir(() => A.modoTecnico());
 });
+
+// o robô não usa a tela enquanto alguém mexe no painel (o teclado iria para o PDV+ no meio do lançamento)
+let ultimaAtividade = 0;
+const avisarAtividade = () => { const t = Date.now(); if (t - ultimaAtividade > 2000) { ultimaAtividade = t; try { A.atividade(); } catch {} } };
+for (const ev of ["keydown", "mousedown", "mousemove", "wheel"]) document.addEventListener(ev, avisarAtividade, { passive: true });
 
 async function atualizar() { try { desenhar(await A.painel()); } catch (e) { console.error(e); } }
 setInterval(atualizar, 1500);
@@ -148,8 +158,8 @@ $("#tec-entrar").addEventListener("click", async () => {
 $("#tec-senha").addEventListener("keydown", (e) => { if (e.key === "Enter") $("#tec-entrar").click(); });
 $("#c-b-portas").addEventListener("click", () => portas($("#c-b-porta").value));
 $("#c-b-detectar").addEventListener("click", async () => {
-  $("#c-msg").textContent = "Procurando a balança…";
-  try { const r = await A.detectarBalanca(chave, $("#c-b-porta").value); $("#c-msg").textContent = r.ok ? `Balança respondeu em ${r.baud}.` : r.motivo; if (r.ok) $("#c-b-baud").value = String(r.baud); }
+  $("#c-msg").textContent = "Procurando a balança… Enquanto testa (até 20 s), coloque e tire um peso da balança algumas vezes.";
+  try { const r = await A.detectarBalanca(chave, $("#c-b-porta").value); $("#c-msg").textContent = r.ok ? (r.jaLendo ? `A balança já está funcionando nesta porta em ${r.baud} (o programa está recebendo as leituras). Não precisa mudar nada.` : `Balança respondeu em ${r.baud}.`) : r.motivo; if (r.ok) $("#c-b-baud").value = String(r.baud); }
   catch (e) { $("#c-msg").textContent = e.message; }
 });
 $("#c-procurar").addEventListener("click", async () => {

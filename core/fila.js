@@ -87,6 +87,21 @@ export class Fila {
   confirmarManual(id) { return this.marcar(id, "conferido", { conferidoPor: "atendente" }); }
   descartar(id, motivo = "") { return this.marcar(id, "descartado", { motivo }); }
 
+  /** Atendente: descarta de uma vez todos os pedidos nessas situações (ex.: pratos sem comanda de testes). */
+  descartarTodos(situacoes = ["pendente"], motivo = "") {
+    const pode = situacoes.filter((s) => ["pendente", "erro", "duvida"].includes(s));   // nunca "lancando"/"aguardando"
+    const agora = new Date(Date.now()).toISOString();
+    let n = 0;
+    for (const i of this.itens) {
+      if (!pode.includes(i.status)) continue;
+      Object.assign(i, { status: "descartado", motivo, atualizadoEm: agora });
+      i.historico.push({ em: agora, status: "descartado" });
+      n++;
+    }
+    if (n) this.gravar();
+    return n;
+  }
+
   listar({ ativos = false } = {}) {
     const l = ativos ? this.itens.filter((i) => !["conferido", "descartado"].includes(i.status)) : this.itens;
     return [...l].reverse();

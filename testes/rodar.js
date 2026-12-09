@@ -9,10 +9,11 @@ import { Fluxo, classificar } from "../core/fluxo.js";
 import { Fila } from "../core/fila.js";
 import { Robo, ErroRobo, confere, esperado, conferenciaPdv } from "../core/robo.js";
 import { MontadorTeclado, separarCodigos } from "../core/leitor.js";
-import { lerCatalogo, itensDaComanda } from "../core/pdv.js";
-import { executorTelaPdv, reconhecer, termoBusca, passosDoPedido } from "../core/telapdv.js";
+import { lerCatalogo, itensDaComanda, tipoImagem } from "../core/pdv.js";
+import { executorTelaPdv, reconhecer, termoBusca, passosDoPedido, botoesQuantidade, normalizarOcr } from "../core/telapdv.js";
 import { PdvFalso } from "./pdvfalso.js";
 import { gerarRelatorio } from "../core/relatorio.js";
+import { Servico } from "../core/servico.js";
 
 let falhas = 0, ok = 0;
 const testes = [];
@@ -127,6 +128,41 @@ teste("Bebida > comanda (começa pela tela inicial)", () => {
   assert.equal(e.fase, "concluido"); assert.equal(fila[0].prato, null); assert.equal(fila[0].bebidas[0].codigo, "900");
 });
 
+teste("Bebida bipada: foto grande 'Adicionado!' por 3 s; aviso, peso e 'Registrado!' têm prioridade", () => {
+  const { b, fluxo } = montar();
+  let e = fluxo.codigo("7894900011517");
+  assert.equal(e.fase, "comanda");
+  assert.deepEqual(e.adicionado, { seq: e.adicionado.seq, codigo: "900", nome: "COCA-COLA LATA", qtd: 1 });
+  const s1 = e.adicionado.seq;
+  andar(2000); assert.ok(fluxo.estado().adicionado);
+  andar(1100); assert.equal(fluxo.estado().adicionado, null, "passou de 3 s: some");
+  e = fluxo.codigo("7894900011517");                                   // a mesma de novo: 2x e bipada nova
+  assert.equal(e.adicionado.qtd, 2); assert.ok(e.adicionado.seq > s1);
+  e = fluxo.codigo("1234567");                                         // produto desconhecido: aviso no lugar da foto
+  assert.equal(e.frase, "Produto não encontrado"); assert.equal(e.adicionado, null);
+  e = fluxo.codigo("7891991000833");                                   // bebida certa depois do aviso: foto volta
+  assert.equal(e.adicionado.codigo, "901"); assert.notEqual(e.frase, "Produto não encontrado");
+  e = pesar(b, fluxo, 0.5, 600);                                       // prato na balança: barra do peso, sem foto
+  assert.equal(e.fase, "pesando"); assert.equal(e.adicionado, null);
+  e = pesar(b, fluxo, 0.5, 2400);                                      // estabilizou ("Retire o prato"): não volta
+  assert.equal(e.fase, "retire"); assert.equal(e.adicionado, null);
+  pesar(b, fluxo, null, 900);
+  e = fluxo.codigo("12");                                              // comanda: "Registrado!" sem foto
+  assert.equal(e.fase, "concluido"); assert.equal(e.adicionado, null);
+});
+
+teste("Quiosque recebe o endereço da foto do PDV+ (o pedido da fila não leva foto)", () => {
+  const dir = pasta(), arq = path.join(dir, "fotos", "abc-0123456789.png");
+  const ctx = { cat: { produtos: new Map([["7894900011517", { codigo: "900", foto: arq }], ["900", { codigo: "900", foto: arq }], ["901", { codigo: "901" }]]) } };
+  const bebidas = [{ codigo: "900", nome: "COCA", qtd: 1 }, { codigo: "901", nome: "GUARANA", qtd: 1 }];
+  const e = Servico.prototype.comFotos.call(ctx, { bebidas, adicionado: { seq: 1, codigo: "900", nome: "COCA", qtd: 1 } });
+  assert.match(e.bebidas[0].foto, /^file:\/\/.*\/fotos\/abc-0123456789\.png$/);
+  assert.equal(e.bebidas[1].foto, null);
+  assert.equal(e.adicionado.foto, e.bebidas[0].foto);
+  assert.equal(bebidas[0].foto, undefined, "não mexe no pedido original");
+  assert.deepEqual(Servico.prototype.comFotos.call({ cat: null }, { bebidas: [], adicionado: null }), { bebidas: [], adicionado: null });
+});
+
 teste("Comanda primeiro: não aceita", () => {
   const { fluxo, fila } = montar();
   const e = fluxo.codigo("10");
@@ -203,7 +239,134 @@ teste("Balança com problema ou sem produto do quilo: nunca registra", () => {
   assert.match(e.frase, /atendente/); assert.equal(e.prato, null);
 });
 
+
+/* ---------- Prix 3 do Galpão (balanca.log de 09/12/2026) ----------
+   Manda o peso ~10x por segundo enquanto ele está PARADO; fica MUDA quando o prato sai (não manda zero) e também
+   por alguns segundos quando o peso treme (0,456 ↔ 0,458). */
+function silencio(fluxo, ms) { let e; for (let t = 0; t < ms; t += 250) { andar(250); e = fluxo.tick(); } return e; }
+/** Quadros a cada 100 ms, como a Prix 3 do Galpão. */
+function transmitir(b, fluxo, kg, ms) { let e; for (let t = 0; t < ms; t += 100) { b.atualizar({ estado: "ok", kg }); e = fluxo.tick(); andar(100); } return e; }
+
+teste("Prix 3 do Galpão: tirou o prato (balança muda, sem zero) = o peso sai da tela e a trava solta", () => {
+  const { b, prato, fluxo } = montar();
+  b.cfg.origem = "serial";
+  let e = transmitir(b, fluxo, 0.458, 3500);
+  assert.equal(e.fase, "retire"); assert.equal(prato.travada, true);
+  e = silencio(fluxo, 3000);                                     // tirou: não chega mais nada
+  assert.equal(b.status().semLeitura, true); assert.notEqual(b.status().estado, "sem-resposta");
+  assert.equal(e.pesoKg, null, "o peso some da tela");
+  assert.equal(prato.travada, false); assert.notEqual(e.cor, "erro");
+  e = silencio(fluxo, 60000);
+  assert.notEqual(e.cor, "erro", "nunca 'desligada ou cabo solto'"); assert.equal(b.mandaVazio, false);
+});
+
+teste("Prix 3 do Galpão: tirou e recolocou o MESMO prato (mesmo peso) = pesa de novo (sem trava escondida)", () => {
+  const { b, prato, fluxo, pendentes } = montar();
+  b.cfg.origem = "serial";
+  transmitir(b, fluxo, 0.458, 3500);
+  silencio(fluxo, 25000);                                         // tirou; o primeiro vira pendente
+  assert.equal(pendentes.length, 1); assert.equal(prato.travada, false);
+  transmitir(b, fluxo, 0.458, 1500); silencio(fluxo, 3000);       // recolocou rápido e tirou de novo antes de estabilizar
+  const e = transmitir(b, fluxo, 0.458, 3500);                   // recolocou: registra (dois pratos iguais = dois pratos)
+  assert.equal(e.fase, "retire"); assert.equal(e.prato.liquidoKg, 0.458);
+});
+
+teste("Prix 3 do Galpão: prato novo com o mesmo peso depois de 15 s de balança vazia = outro prato", () => {
+  const { b, fluxo, pendentes } = montar();
+  b.cfg.origem = "serial";
+  transmitir(b, fluxo, 0.458, 3500);
+  silencio(fluxo, 25000);                                         // tirou e ficou vazia; o primeiro vira pendente
+  assert.equal(pendentes.length, 1);
+  const e = transmitir(b, fluxo, 0.458, 3500);
+  assert.equal(e.fase, "retire"); assert.equal(e.prato.liquidoKg, 0.458);
+});
+
+teste("Programa reaberto com o prato na balança: até 10 min trava e pede para retirar; depois disso pesa normal", () => {
+  const { b, prato, fluxo } = montar();
+  b.cfg.origem = "serial";
+  prato.restaurarTrava(Date.now() - 3 * 60000, 0.458);
+  let e = transmitir(b, fluxo, 0.458, 5000);
+  assert.equal(prato.travada, true); assert.equal(e.fase, "inicio");
+  assert.equal(e.frase, "Retire o prato da balança", "não pode dizer 'Coloque seu prato' com o prato em cima");
+  silencio(fluxo, 3000);
+  assert.equal(prato.travada, false);
+  e = fluxo.tick(); assert.equal(e.frase, "Coloque seu prato na balança");
+  const outro = montar(); outro.b.cfg.origem = "serial";
+  outro.prato.restaurarTrava(Date.now() - 40 * 60000, 0.458);
+  e = transmitir(outro.b, outro.fluxo, 0.458, 3500);              // mais de 10 min: mesmo peso registra
+  assert.equal(e.fase, "retire");
+});
+
+teste("Programa abre com a balança vazia (muda): fica 'vazia', não 'desconectada' nem 'Chame um atendente'", () => {
+  const { b, fluxo } = montar();
+  b.cfg.origem = "serial";
+  b.proc = {};                                                    // porta aberta pelo script
+  b.linhaScript("OPEN");
+  let e = fluxo.tick();
+  silencio(fluxo, 3000);
+  e = fluxo.tick();
+  assert.equal(b.status().estado, "vazia"); assert.equal(b.status().semLeitura, true);
+  assert.notEqual(e.cor, "erro"); assert.equal(e.frase, "Coloque seu prato na balança");
+  b.atualizar({ estado: "erro", kg: null }); b.diag.aberta = false; // a leitura caiu e reabriu, balança ainda vazia
+  e = fluxo.tick(); assert.equal(e.cor, "erro");                  // enquanto a porta está fechada: problema
+  b.linhaScript("OPEN"); silencio(fluxo, 3000); e = fluxo.tick();
+  assert.notEqual(e.cor, "erro"); assert.equal(b.status().estado, "vazia");
+});
+
+teste("Balança que transmite sem parar com o prato vazio: silêncio = cabo solto; voltou igual = desaprende", () => {
+  const { b, fluxo } = montar();
+  b.cfg.origem = "serial";
+  pesar(b, fluxo, 0, 3000);
+  assert.equal(b.mandaVazio, false, "3 s de zeros ainda não provam nada");
+  pesar(b, fluxo, 0, 9000);
+  assert.equal(b.mandaVazio, true);
+  const e = silencio(fluxo, 10000);
+  assert.equal(b.status().estado, "sem-resposta"); assert.equal(e.cor, "erro");
+  pesar(b, fluxo, 0, 600);                                        // voltou com a mesma leitura: só estava quieta
+  assert.equal(b.mandaVazio, false);
+});
+
+teste("Detectar velocidade: porta que o programa já lê com sucesso = responde na hora; senão libera a porta, testa e reabre", async () => {
+  const chamadas = [];
+  const b = { proc: {}, diag: { reconhecidas: 12 }, ultima: { estado: "ok", kg: 0.458 },
+    pausarParaDetectar() { chamadas.push("pausar"); }, iniciar() { chamadas.push("iniciar"); } };
+  const ctx = { cfg: { balanca: { ativa: true, origem: "serial", porta: "COM3", baud: 9600 }, leitor: { modo: "teclado", porta: "COM3" } }, balanca: b };
+  const det = Servico.prototype.detectarBalanca;
+  const ja = await comTempoReal(() => det.call(ctx, "com3", async () => { chamadas.push("detectar"); return { ok: false }; }));
+  assert.equal(ja.ok, true); assert.equal(ja.jaLendo, true); assert.equal(ja.baud, 9600); assert.deepEqual(chamadas, []);
+  b.diag.reconhecidas = 0;                                        // porta aberta mas nada reconhecido (velocidade errada?)
+  const r = await comTempoReal(() => det.call(ctx, "COM3", async () => { chamadas.push("detectar"); return { ok: true, baud: 4800 }; }));
+  assert.equal(r.baud, 4800); assert.deepEqual(chamadas, ["pausar", "detectar", "iniciar"]);
+  ctx.cfg.leitor = { modo: "serial", porta: "COM3" };
+  const l = await comTempoReal(() => det.call(ctx, "COM3", async () => ({ ok: true })));
+  assert.equal(l.ok, false); assert.match(l.motivo, /LEITOR/);
+});
+
 /* ---------------- fila ---------------- */
+teste("Fila: descartar todas as pendências (ou todos os erros/conferir) de uma vez, nunca o que está aguardando/lançando", () => {
+  const f = new Fila(pasta());
+  const p1 = f.guardarPendente({ prato: { liquidoKg: 0.4 }, bebidas: [] });
+  f.guardarPendente({ prato: { liquidoKg: 0.5 }, bebidas: [] });
+  const a = f.adicionar({ comanda: 3, prato: { liquidoKg: 0.3 }, bebidas: [] });
+  const e = f.adicionar({ comanda: 4, prato: { liquidoKg: 0.6 }, bebidas: [] }); f.marcar(e, "erro", { erro: "x" });
+  const l = f.adicionar({ comanda: 5, prato: { liquidoKg: 0.7 }, bebidas: [] }); f.marcar(l, "lancando");
+  assert.equal(f.descartarTodos(["pendente"], "teste"), 2);
+  assert.equal(f.get(p1).status, "descartado"); assert.equal(f.get(a).status, "aguardando"); assert.equal(f.get(e).status, "erro");
+  assert.equal(f.descartarTodos(["erro", "duvida", "aguardando", "lancando"], "teste"), 1);   // só o erro
+  assert.equal(f.get(e).status, "descartado"); assert.equal(f.get(a).status, "aguardando"); assert.equal(f.get(l).status, "lancando");
+  const f2 = new Fila(f.arquivo.replace(/fila\.json$/, ""));                                    // gravou em disco
+  assert.equal(f2.get(p1).status, "descartado");
+});
+
+teste("Robô espera no modo técnico e com o atendente mexendo no painel", () => {
+  const ctx = { fluxo: { fase: "inicio", sit: { estado: "vazia" }, ultimaAtividade: Date.now() - 10000 }, balanca: { status: () => ({}) } };
+  const motivo = () => Servico.prototype.motivoOcupado.call(ctx);
+  assert.equal(motivo(), null);
+  ctx.modoTecnico = { ligado: true }; assert.match(motivo(), /modo técnico/);
+  ctx.modoTecnico = null; ctx.painelEmUso = () => true; assert.match(motivo(), /painel/);
+  ctx.painelEmUso = () => false; assert.equal(motivo(), null);
+});
+
 teste("Fila: grava em disco, sobrevive a reinício e marca dúvida se caiu no meio", () => {
   const p = pasta();
   const f = new Fila(p);
@@ -297,6 +460,7 @@ const PRODUTOS = [
   { nome: "COCA-COLA 1L - R$13", barras: "7894900011517", categoria: "Bebidas" },
 ];
 const pedidoPdv = (extra = {}) => ({ comanda: 5, prato: { codigo: "2000000000017", nome: "ALMOÇO", liquidoKg: 0.452 }, bebidas: [{ codigo: "120", lido: "7894900031201", nome: "FANTA 2L - R$17", qtd: 2 }], ...extra });
+const conferenciaSimuladaTeste = () => ({ async antes() { return { itens: [] }; }, async depois() { return { ok: true, faltam: [], novos: [] }; } });
 async function comTempoReal(fn) { Date.now = DateNowReal; try { return await fn(); } finally { Date.now = () => agora; } }
 
 teste("Tela PDV+: termo de busca (código de barras, etiqueta de balança vira nome)", () => {
@@ -329,6 +493,120 @@ teste("Robô PDV+: prato (kg) + 2 bebidas, começando na tela inicial, salva na 
   assert.deepEqual(pdv.salvos[5], [{ nome: "ALMOÇO", qtd: 0.452 }, { nome: "FANTA 2L - R$17", qtd: 1 }, { nome: "FANTA 2L - R$17", qtd: 1 }]);
   assert.equal(pdv.tela, "lista");
   assert.ok(pdv.log.includes("texto ALMOÇO"), "ALMOÇO tem código de etiqueta de balança: busca pelo nome");
+});
+
+teste("Robô PDV+ 20.5.2 (Galpão): OCR não lê o '1x' e lê o cursor como '|' = abre a busca e lança mesmo assim", async () => {
+  const pdv = new PdvFalso({ produtos: PRODUTOS });
+  pdv.semUmX = true; pdv.cursorNoOcr = true;
+  const ex = executorTelaPdv({ ajudante: pdv.ajudante(), fator: 0.01 });
+  await comTempoReal(() => ex.lancar(pedidoPdv()));
+  assert.deepEqual(pdv.salvos[5], [{ nome: "ALMOÇO", qtd: 0.452 }, { nome: "FANTA 2L - R$17", qtd: 1 }, { nome: "FANTA 2L - R$17", qtd: 1 }]);
+  assert.equal(pdv.tela, "lista");
+});
+
+teste("Teclado de quantidade: acha os botões pelo rótulo 'Quantidade' ou, se ele não for lido, pelo CANCELAR", () => {
+  const w = (t, cx, cy) => ({ t, x: cx - 30, y: cy - 8, w: 60, h: 16 });
+  const comRotulo = { janela: { escala: 1 }, linhas: [{ t: "Quantidade", p: [w("Quantidade", 800, 262)] }, { t: "CANCELAR CONFIRMAR", p: [w("CANCELAR", 836, 639), w("CONFIRMAR", 938, 639)] }] };
+  const semRotulo = { janela: { escala: 1 }, linhas: [{ t: "CANCELAR CONFIRMAR", p: [w("CANCELAR", 836, 639), w("CONFIRMAR", 938, 639)] }] };
+  const a = botoesQuantidade(comRotulo), b = botoesQuantidade(semRotulo);
+  assert.deepEqual(a[4], { x: 691, y: 429 }); assert.deepEqual(a.back, { x: 908, y: 565 });
+  assert.deepEqual(b, a);
+  assert.equal(reconhecer(semRotulo).tela, "quantidade");
+});
+
+teste("Robô PDV+ (Galpão 09/12): cursor lido como '1' e outra janela por cima numa leitura = lança certo, sem 'modo mensagem'", async () => {
+  const pdv = new PdvFalso({ produtos: PRODUTOS, comandas: [8] });
+  pdv.cursorComoUm = true; pdv.semUmX = true; pdv.qtdSemTeclado = true;
+  const aj = pdv.ajudante(); const cmd0 = aj.cmd; let n = 0;
+  aj.cmd = async (c) => { if (c.cmd === "ocr" && ++n === 3) pdv.coberto = 1; return cmd0(c); };   // 3ª leitura: janela do Claude por cima
+  const ex = executorTelaPdv({ ajudante: aj, fator: 0.01 });
+  await comTempoReal(() => ex.lancar(pedidoPdv({ comanda: 8 })));
+  assert.deepEqual(pdv.salvos[8], [{ nome: "ALMOÇO", qtd: 0.452 }, { nome: "FANTA 2L - R$17", qtd: 1 }, { nome: "FANTA 2L - R$17", qtd: 1 }]);
+  await comTempoReal(() => ex.lancar(pedidoPdv({ comanda: 8, bebidas: [] })));                     // 2º lançamento também
+  assert.equal(pdv.salvos[8].length, 4);
+  // sem Esc e sem Ctrl+A (com Ctrl preso o Esc vira Ctrl+Esc = Iniciar do Windows); salvar pelo botão da tela
+  assert.ok(!pdv.log.some((l) => /^tecla (esc|ctrl\+a|ctrl\+s)$/.test(l)), pdv.log.filter((l) => l.startsWith("tecla")).join(", "));
+});
+
+teste("Robô PDV+ (Galpão 09/12 15h): 'Carregando atendimento' (1 linha) depois do Enter não quebra o robô", async () => {
+  // erro real: "object is not iterable (cannot read property Symbol(Symbol.iterator))" — o ajudante mandava a
+  // única linha da tela como objeto (o PowerShell desembrulha) e o reconhecimento da tela quebrava
+  const pdv = new PdvFalso({ produtos: PRODUTOS, comandas: [6] });
+  pdv.carregando = 3; pdv.desembrulha = true; pdv.semUmX = true; pdv.qtdSemTeclado = true;
+  const aj = pdv.ajudante(); const cmd0 = aj.cmd; let ampliou = 0;
+  aj.cmd = async (c) => { if (c.cmd === "ocr" && c.escala === 2) ampliou++; return cmd0(c); };
+  const ex = executorTelaPdv({ ajudante: aj, fator: 0.01 });
+  await comTempoReal(() => ex.lancar(pedidoPdv({ comanda: 6 })));
+  assert.deepEqual(pdv.salvos[6], [{ nome: "ALMOÇO", qtd: 0.452 }, { nome: "FANTA 2L - R$17", qtd: 1 }, { nome: "FANTA 2L - R$17", qtd: 1 }]);
+  assert.ok(ex.ultimaTrilha().some((p) => p.passo === "leu" && p.tela === "carregando"), "a trilha deve mostrar a tela de carregamento");
+  assert.equal(ampliou, 0, "tela de carregamento não deve ser relida em 2x (perde tempo)");
+  // a resposta do OCR sempre vira lista, venha como vier
+  assert.deepEqual(normalizarOcr({ linhas: null }).linhas, []);
+  assert.deepEqual(normalizarOcr({ linhas: { t: "A", p: { t: "A", x: 1 } } }).linhas, [{ t: "A", p: [{ t: "A", x: 1 }] }]);
+});
+
+teste("Robô PDV+ 20.5.2: peso que não entra = cancela pelo botão CANCELAR (sem Esc) e sai sem salvar", async () => {
+  const pdv = new PdvFalso({ produtos: PRODUTOS });
+  pdv.qtdSemTeclado = true;
+  const aj = pdv.ajudante(); const cmd0 = aj.cmd;
+  aj.cmd = async (c) => ((c.cmd === "cliques" || (c.cmd === "clicar" && c.y < 560)) && pdv.tela === "quantidade" ? { ok: true } : cmd0(c));   // botões de número "não funcionam"
+  const ex = executorTelaPdv({ ajudante: aj, fator: 0.01 });
+  const e = await comTempoReal(() => ex.lancar(pedidoPdv()).then(() => null, (x) => x));
+  assert.ok(e instanceof ErroRobo); assert.equal(e.nadaLancado, true); assert.match(e.message, /peso/);
+  assert.equal(pdv.tela, "lista"); assert.deepEqual(pdv.salvos, {});
+  assert.ok(!pdv.log.some((l) => l === "tecla esc"));
+});
+
+teste("Barrinha: o robô informa o andamento do lançamento (cresce até salvar) e o último resultado", async () => {
+  const pdv = new PdvFalso({ produtos: PRODUTOS });
+  const ex = executorTelaPdv({ ajudante: pdv.ajudante(), fator: 0.01 });
+  const andamento = [];
+  ex.aoProgresso = (p) => andamento.push(p);
+  await comTempoReal(() => ex.lancar(pedidoPdv()));
+  assert.ok(andamento.length >= 6, "vários passos");
+  for (let i = 1; i < andamento.length; i++) assert.ok(andamento[i].fracao >= andamento[i - 1].fracao, "nunca volta para trás");
+  assert.ok(andamento.some((p) => /ALMOÇO 0,452 kg \(1\/3\)/.test(p.texto)));
+  assert.ok(andamento.some((p) => /salvando/.test(p.texto)));
+});
+
+teste("Barrinha: resumo do robô (pronto, esperando com motivo, lançando com %, erro, técnico)", () => {
+  const base = (robo, cont = {}) => ({ robo: { estado: () => ({ ocupado: false, pausado: null, esperandoQuiosque: false, ...robo }) }, fila: { contagem: () => cont } });
+  const res = (ctx) => Servico.prototype.resumoRobo.call(ctx);
+  assert.equal(res(base({})).estado, "pronto");
+  let r = res(base({ esperandoQuiosque: true, motivoEspera: "balança não está vazia" }, { aguardando: 1 }));
+  assert.equal(r.estado, "esperando"); assert.match(r.texto, /balança não está vazia/); assert.equal(r.fila, 1);
+  r = res(base({ ocupado: true, progresso: { fracao: 0.5, texto: "Comanda 8: lançando ALMOÇO" } }, { lancando: 1 }));
+  assert.equal(r.estado, "lancando"); assert.equal(r.fracao, 0.5);
+  r = res(base({ ultimo: { ok: false, texto: "Comanda 8: deu ruim", em: Date.now() } }, { erro: 1 }));
+  assert.equal(r.estado, "erro"); assert.equal(r.erros, 1);
+  r = res(base({ pausado: "Pedido ficou em dúvida" }));
+  assert.equal(r.estado, "erro"); assert.match(r.texto, /parado/);
+  const t = base({ ocupado: true }); t.modoTecnico = { ligado: true };
+  assert.equal(res(t).estado, "tecnico");
+});
+
+teste("Robô: andamento enquanto lança e 'último' depois (ok e erro)", async () => {
+  const f = new Fila(pasta());
+  let visto = null;
+  const executor = { nome: "teste", usaTela: false, async lancar() { this.aoProgresso?.({ fracao: 0.5, texto: "meio" }); visto = robo.estado().progresso; } };
+  const robo = new Robo({ fila: f, executor, conferencia: conferenciaSimuladaTeste() });
+  f.adicionar({ comanda: 3, prato: { liquidoKg: 0.3 }, bebidas: [] });
+  await robo.ciclo();
+  assert.equal(visto.fracao, 0.5); assert.match(visto.texto, /Comanda 3: meio/);
+  assert.equal(robo.estado().progresso, null); assert.equal(robo.estado().ultimo.ok, true);
+  executor.lancar = async () => { throw new ErroRobo("travou", { nadaLancado: true }); };
+  f.adicionar({ comanda: 4, prato: { liquidoKg: 0.4 }, bebidas: [] });
+  await robo.ciclo();
+  assert.equal(robo.estado().ultimo.ok, false); assert.match(robo.estado().ultimo.texto, /Comanda 4: travou/);
+});
+
+teste("Robô PDV+: teclas de verdade (SendInput) não chegam no PDV+ = para com segurança, nada lançado", async () => {
+  const pdv = new PdvFalso({ produtos: PRODUTOS });
+  pdv.semInput = true;
+  const ex = executorTelaPdv({ ajudante: pdv.ajudante(), fator: 0.01 });
+  const e = await comTempoReal(() => ex.lancar(pedidoPdv()).then(() => null, (x) => x));
+  assert.ok(e instanceof ErroRobo); assert.equal(e.nadaLancado, true);
+  assert.deepEqual(pdv.salvos, {}); assert.equal(pdv.tela, "lista");
 });
 
 teste("Robô PDV+: comanda que não existe no PDV+ = nada lançado, volta para a lista", async () => {
@@ -402,13 +680,61 @@ teste("Relatório para o suporte: resumo com erro, passo a passo e fotos", async
 
 /* ---------------- banco real (só se o backup estiver na máquina) ---------------- */
 const BANCO = process.env.BANCO_PDV || "/home/claude/galpao_zip/ext/backup_20261208_202554.db";
+teste("Fotos do PDV+ (prod_foto): 1 por produto, só grava o que mudou, apaga as velhas, banco intacto", async () => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const dir = pasta(), arqDb = path.join(dir, "navi_db.db"), fotos = path.join(dir, "fotos");
+  const png = (n) => Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(16 + n, n)]);
+  const jpg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(40, 7)]);
+  let db = new DatabaseSync(arqDb);
+  db.exec(`create table produto (id_produto text, descricao text, preco_venda real, codigo_produto text, data_hora_deletado text);
+    create table prod_cod_barras (codigo_barra text, id_produto text, data_hora_deletado text);
+    create table prod_foto (id_prod_foto text, data_hora_criado text, data_hora_deletado text, data_hora_ultima_alteracao text, id_produto text, foto blob, principal integer);`);
+  const ip = db.prepare("insert into produto values (?, ?, ?, ?, null)");
+  ip.run("p1", "COCA-COLA 2L", 19, "72"); ip.run("p2", "FANTA 2L", 17, "73"); ip.run("p3", "SEM FOTO", 5, "74");
+  db.prepare("insert into prod_cod_barras values ('7894900011517', 'p1', null)").run();
+  const f = db.prepare("insert into prod_foto values (?, '2026-12-01T10:00:00', ?, null, ?, ?, ?)");
+  f.run("f1a", null, "p1", png(1), 0);                     // não é a principal
+  f.run("f1b", null, "p1", png(2), 1);                     // principal: é esta
+  f.run("f2a", "2026-12-02T00:00:00", "p2", png(3), 1);    // apagada no PDV+: não vale
+  f.run("f2b", null, "p2", jpg, 0);                        // a que sobrou (JPG)
+  db.close();
+  fs.mkdirSync(fotos);
+  fs.writeFileSync(path.join(fotos, "velha-0123456789.png"), "x");   // foto antiga (nosso padrão de nome): sai
+  fs.writeFileSync(path.join(fotos, "leia-me.txt"), "x");            // arquivo que não é nosso: fica
+  const antes = fs.statSync(arqDb).mtimeMs;
+  const c = await lerCatalogo(arqDb, { pastaFotos: fotos });
+  assert.equal(c.fotos, 2); assert.equal(c.erroFotos, null);
+  const coca = c.produtos.get("7894900011517"), fanta = c.produtos.get("73");
+  assert.match(path.basename(coca.foto), /^f1b-[0-9a-f]{10}\.png$/); assert.deepEqual(fs.readFileSync(coca.foto), png(2));
+  assert.match(path.basename(fanta.foto), /^f2b-[0-9a-f]{10}\.jpg$/);
+  assert.equal(c.produtos.get("74").foto, undefined);
+  assert.deepEqual(fs.readdirSync(fotos).sort(), [path.basename(coca.foto), path.basename(fanta.foto), "leia-me.txt"].sort());
+  const ino = fs.statSync(coca.foto).ino;
+  const c2 = await lerCatalogo(arqDb, { pastaFotos: fotos });            // a cada 2 min: não regrava nada
+  assert.equal(c2.produtos.get("72").foto, coca.foto); assert.equal(fs.statSync(coca.foto).ino, ino);
+  assert.equal(fs.statSync(arqDb).mtimeMs, antes, "o banco não pode ser alterado");
+  db = new DatabaseSync(arqDb);                                          // trocaram a foto da Coca no PDV+
+  db.prepare("update prod_foto set foto = ?, data_hora_ultima_alteracao = '2026-12-09T09:00:00' where id_prod_foto = 'f1b'").run(png(5));
+  db.close();
+  const c3 = await lerCatalogo(arqDb, { pastaFotos: fotos });
+  const nova = c3.produtos.get("72").foto;
+  assert.notEqual(nova, coca.foto); assert.ok(!fs.existsSync(coca.foto)); assert.deepEqual(fs.readFileSync(nova), png(5));
+  const c4 = await lerCatalogo(arqDb);                                   // sem pasta de fotos: catálogo igual, sem foto
+  assert.equal(c4.fotos, 0); assert.equal(c4.produtos.get("72").foto, undefined); assert.equal(c4.totalProdutos, 3);
+});
+
 teste("PDV+: catálogo e comandas do backup do Galpão (somente leitura)", async () => {
   if (!fs.existsSync(BANCO)) return console.log("   (pulado: backup não está nesta máquina)");
   const antes = fs.statSync(BANCO).mtimeMs;
   Date.now = DateNowReal;
   try {
-    const c = await lerCatalogo(BANCO);
-    assert.ok(c.totalProdutos > 100); assert.ok(c.comandas.has(1));
+    const fotos = path.join(pasta(), "fotos");
+    const c = await lerCatalogo(BANCO, { pastaFotos: fotos });
+    assert.ok(c.totalProdutos > 100); assert.ok(c.comandas.size > 0);
+    // fotos do cadastro (prod_foto): o banco do Galpão tem foto nas bebidas
+    const comFoto = [...new Set(c.produtos.values())].filter((p) => p.foto);
+    assert.ok(c.fotos > 0 && comFoto.length === c.fotos, `fotos: ${c.fotos}, produtos com foto: ${comFoto.length}`);
+    for (const p of comFoto.slice(0, 5)) assert.ok(tipoImagem(fs.readFileSync(p.foto)), p.foto);
     const r = await itensDaComanda(BANCO, 1);
     assert.equal(typeof r.aberta, "boolean");
   } finally { Date.now = () => agora; }

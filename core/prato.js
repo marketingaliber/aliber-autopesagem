@@ -16,6 +16,7 @@ const PROBLEMAS = {
   desligada: "Balança desligada nas configurações",
   sobrecarga: "Peso acima da capacidade da balança",
   "fora-da-faixa": "Leitura da balança fora do normal",
+  detectando: "Técnico testando a balança (Detectar velocidade)",
 };
 
 export const PADRAO_PRATO = {
@@ -101,8 +102,12 @@ export class Prato {
     return this.ultimo;
   }
 
-  /** Programa reabriu logo depois de registrar um prato: se ele ainda estiver na balança, não registra de novo. */
-  restaurarTrava(ultimoEm) {
+  /**
+   * Programa reabriu até 10 min depois de registrar um prato: se ele ainda estiver na balança, não registra de
+   * novo (trava até a balança esvaziar). Peso igual NÃO decide nada: dois pratos iguais são dois pratos.
+   */
+  restaurarTrava(ultimoEm, ultimoKg) {
+    if (ultimoKg > 0) this.ultimo = { liquidoKg: ultimoKg, brutoKg: ultimoKg, em: ultimoEm || 0 };
     if (ultimoEm && Date.now() - ultimoEm < 10 * 60000) this.travada = true;
   }
 

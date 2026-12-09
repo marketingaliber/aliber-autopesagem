@@ -119,6 +119,7 @@ class Balanca extends EventEmitter {
     this.cfg = null; this.proc = null; this.sim = null; this.buf = Buffer.alloc(0);
     this.ultima = { estado: "desconectada", kg: null, em: 0, estavel: false };
     this.historico = []; this.tentativas = 0; this.parado = true; this.erro = null;
+    this.arquivoLog = null; this.linhasLog = 0; this.abertaEm = 0; this.quadrosDesdeAbrir = 0;
     this.zerarAprendizado();
     // DIAGNÓSTICO: os últimos bytes que chegaram da balança, como vieram (para o técnico ver na tela)
     this.diag = { bytesTotal: 0, ultimosBytes: Buffer.alloc(0), ultimoEm: 0, leiturasValidas: 0, aberta: false, quadros: [] };
@@ -126,8 +127,9 @@ class Balanca extends EventEmitter {
 
   iniciar(cfg) {
     this.parar();
-    this.diag = { bytesTotal: 0, ultimosBytes: Buffer.alloc(0), ultimoEm: 0, leiturasValidas: 0, aberta: false, quadros: [] };
+    this.diag = { bytesTotal: 0, ultimosBytes: Buffer.alloc(0), ultimoEm: 0, leiturasValidas: 0, reconhecidas: 0, aberta: false, quadros: [] };
     this.cfg = { ...cfg }; this.parado = false; this.erro = null;
+    this.anotar(`iniciar: ${cfg.ativa ? cfg.origem : "desligada"} ${cfg.porta || ""} ${cfg.baud || ""} protocolo=${cfg.protocolo || ""}`);
     this.zerarAprendizado();
     if (!cfg.ativa) { this.atualizar({ estado: "desligada", kg: null }); return; }
     if (cfg.origem === "simulador") return this.iniciarSimulador();
@@ -136,11 +138,19 @@ class Balanca extends EventEmitter {
 
   /**
    * O que o programa aprende sobre a balança enquanto lê:
-   *  - mandaVazio: ela manda leitura com o prato vazio (0,000 ou quadro em branco)? Se manda, silêncio
-   *    significa balança desligada/cabo solto. Se não manda (Prix 3 em "L"), silêncio significa prato vazio.
+   *  - mandaVazio: ela transmite SEM PARAR com o prato vazio (quadros de zero chegando um atrás do outro por
+   *    pelo menos 10 s)? Só aí silêncio significa balança desligada/cabo solto.
    *  - intervalos: de quanto em quanto tempo chegam as leituras com peso (para saber quando é "silêncio").
+   * A Prix 3 do Galpão (balanca.log de 09/12/2026) manda o peso ~10x por segundo enquanto há peso (transmitiu
+   * 25 min sem parar com o prato parado, oscilando 0,456 ↔ 0,458) e fica MUDA quando o prato sai (não manda zero).
+   * Então silêncio sem mandaVazio = balança vazia. Ao abrir a porta com a balança vazia ela não manda nada:
+   * depois do limite de silêncio isso também é "vazia" (antes ficava "desconectada" até alguém pôr peso).
    */
-  zerarAprendizado() { this.mandaVazio = false; this.intervalos = []; this.ultimaChegada = 0; }
+  zerarAprendizado() {
+    this.mandaVazio = false; this.intervalos = []; this.ultimaChegada = 0;
+    this.vazios = { desde: 0, n: 0, ultimo: 0 };     // quadros de zero seguidos, sem buraco
+    this.silencioAntes = null;                        // leitura de antes do último silêncio (para "desaprender")
+  }
 
   limiteSilencioMs() {
     if (!this.intervalos.length) return 2500;
@@ -167,7 +177,7 @@ class Balanca extends EventEmitter {
     if (!this.vigia) this.vigia = setInterval(() => {
       // Balança que responde até vazia ficou muda por 10 s: reabre a porta (adaptador USB que "travou").
       if (this.proc && this.mandaVazio && this.diag.ultimoEm && Date.now() - this.diag.ultimoEm > 10000) {
-        console.warn("[balanca] sem dados há 10 s, reabrindo a porta"); this.diag.ultimoEm = Date.now(); try { this.proc.kill(); } catch {}
+        console.warn("[balanca] sem dados há 10 s, reabrindo a porta"); this.anotar("sem dados há 10 s (balança que transmite sem parar): reabrindo a porta"); this.diag.ultimoEm = Date.now(); try { this.proc.kill(); } catch {}
       }
     }, 2000);
     p.stdout.setEncoding("utf8");
@@ -179,7 +189,8 @@ class Balanca extends EventEmitter {
     p.stderr.on("data", (d) => { this.erro = String(d).trim().slice(0, 300); });
     p.on("exit", () => {
       if (this.proc !== p) return;
-      this.proc = null;
+      this.proc = null; this.diag.aberta = false;
+      if (!this.parado) this.anotar("leitura da porta parou (vai tentar de novo)");
       if (this.parado) return;
       this.atualizar({ estado: "erro", kg: null });
       // tenta de novo com espera crescente (cabo solto, porta ocupada por outro programa)
@@ -190,8 +201,8 @@ class Balanca extends EventEmitter {
 
   linhaScript(l) {
     if (!l) return;
-    if (l === "OPEN") { this.tentativas = 0; this.erro = null; this.diag.aberta = true; return; }
-    if (l.startsWith("ERR:")) { this.erro = l.slice(4).trim(); return; }
+    if (l === "OPEN") { this.tentativas = 0; this.erro = null; this.diag.aberta = true; this.abertaEm = Date.now(); this.quadrosDesdeAbrir = 0; this.anotar(`porta ${this.cfg?.porta} aberta`); return; }
+    if (l.startsWith("ERR:")) { this.erro = l.slice(4).trim(); this.anotar("erro: " + this.erro); return; }
     if (l.startsWith("D:")) this.receberBytes(Buffer.from(l.slice(2), "base64"));
   }
 
@@ -206,6 +217,7 @@ class Balanca extends EventEmitter {
       this.registrarQuadro(l);
       if (l.estado === "ilegivel") { this.historico = []; continue; }   // alguém mexeu no teclado da balança, ruído: recomeça a estabilidade
       if (l.estado === "ok") this.diag.leiturasValidas++;
+      this.diag.reconhecidas++; this.quadrosDesdeAbrir++;
       this.atualizar(l);
     }
   }
@@ -217,6 +229,9 @@ class Balanca extends EventEmitter {
     if (ult && ult.bruto === bruto && agora - ult.em < 5000) { ult.vezes++; return; }
     q.push({ em: agora, bruto, estado: l.estado, kg: l.kg, vezes: 1 });
     if (q.length > 40) q.shift();
+    // no arquivo: um quadro novo, ou o mesmo quadro a cada 5 s (buraco maior que 5 s entre linhas iguais = silêncio)
+    if (ult && ult.bruto !== bruto && ult.vezes > 1) this.anotar(`  (${ult.vezes}x o quadro anterior)`);
+    this.anotar(`quadro ${l.estado}${l.kg != null ? " " + l.kg + " kg" : ""} [${bruto}]`);
   }
 
   /** O que chegou da balança, em texto e em hexadecimal, para a tela de diagnóstico. */
@@ -234,8 +249,26 @@ class Balanca extends EventEmitter {
     const agora = Date.now();
     const cap = Number(this.cfg && this.cfg.capacidadeKg) || 30;
     if (l.estado === "ok" && !(Number.isFinite(l.kg) && l.kg >= 0 && l.kg <= cap)) l = { estado: "fora-da-faixa", kg: null };
-    if (this.cfg && this.cfg.origem === "serial") {
-      if ((l.estado === "ok" && l.kg < 0.010) || l.estado === "vazia") this.mandaVazio = true;
+    if (this.cfg && this.cfg.origem === "serial" && !["erro", "detectando", "desligada"].includes(l.estado)) {
+      const vazio = (l.estado === "ok" && l.kg < 0.010) || l.estado === "vazia";
+      // voltou a transmitir depois de um silêncio com a MESMA leitura de antes: não estava desligada, só
+      // quieta (balança que só transmite quando o peso muda) → desaprende o "manda vazio"
+      if (this.mandaVazio && this.ultimaChegada && agora - this.ultimaChegada > this.limiteSilencioMs()) {
+        const a = this.ultima;
+        if (a && a.estado === l.estado && (a.kg == null ? l.kg == null : Math.abs((l.kg ?? -1) - a.kg) <= 0.005)) {
+          this.mandaVazio = false; this.vazios = { desde: 0, n: 0, ultimo: 0 };
+          this.anotar(`aprendizado: voltou com a mesma leitura depois de ${Math.round((agora - this.ultimaChegada) / 1000)} s de silêncio = balança que só transmite quando o peso muda`);
+        }
+      }
+      if (vazio) {
+        const v = this.vazios;
+        if (!v.n || agora - v.ultimo > 1500) { v.desde = agora; v.n = 0; }
+        v.n++; v.ultimo = agora;
+        if (!this.mandaVazio && v.n >= 10 && agora - v.desde >= 10000) {
+          this.mandaVazio = true;
+          this.anotar("aprendizado: a balança transmite sem parar com o prato vazio (silêncio agora = cabo solto/desligada)");
+        }
+      } else this.vazios = { desde: 0, n: 0, ultimo: 0 };
       if (l.estado === "ok" && l.kg >= 0.010 && this.ultimaChegada) {
         const gap = agora - this.ultimaChegada;
         if (gap > 0 && gap < 10000) { this.intervalos.push(gap); if (this.intervalos.length > 15) this.intervalos.shift(); }
@@ -253,19 +286,31 @@ class Balanca extends EventEmitter {
   }
 
   /**
+   * Maior buraco aceito entre leituras para continuar contando como "peso parado". Balança que manda 10x por
+   * segundo (Prix 3 do Galpão) calada por 600 ms já é prato saindo: com 1,5 s fixo, um prato tirado antes de
+   * estabilizar ainda era registrado DEPOIS de sair. Balança lenta (ENQ a cada 300 ms): até 3 intervalos.
+   */
+  buracoMaxMs() {
+    if (!this.intervalos.length) return 1500;
+    const ord = [...this.intervalos].sort((a, b) => a - b), med = ord[Math.floor(ord.length / 2)];
+    return Math.max(600, Math.min(1500, med * 3));
+  }
+
+  /**
    * Há quanto tempo (e por quantas leituras seguidas) o peso está parado dentro da tolerância.
-   * Leituras com buraco de mais de 1,5 s entre elas não contam como sequência.
+   * Leituras com buraco maior que buracoMaxMs entre elas não contam como sequência.
    */
   estabilidade(toleranciaKg) {
-    const agora = Date.now(), h = this.historico;
-    if (this.ultima.estado !== "ok" || agora - this.ultima.em > 1500 || !h.length) return { ms: 0, leituras: 0 };
+    const agora = Date.now(), h = this.historico, buraco = this.buracoMaxMs();
+    if (this.ultima.estado !== "ok" || agora - this.ultima.em > buraco || !h.length) return { ms: 0, leituras: 0 };
     const ref = this.ultima.kg;
     let desde = agora, n = 0, anterior = agora;
     for (let i = h.length - 1; i >= 0; i--) {
-      if (Math.abs(h[i].kg - ref) > toleranciaKg || anterior - h[i].em > 1500) break;
+      if (Math.abs(h[i].kg - ref) > toleranciaKg || anterior - h[i].em > buraco) break;
       desde = h[i].em; anterior = h[i].em; n++;
     }
-    return { ms: agora - desde, leituras: n };
+    // tempo coberto por LEITURAS (até a última que chegou), não até agora: silêncio não prova peso parado
+    return { ms: n ? Math.max(0, this.ultima.em - desde) : 0, leituras: n };
   }
 
   /** O peso ficou parado por pelo menos `ms` e por pelo menos `minLeituras` leituras seguidas? */
@@ -297,27 +342,59 @@ class Balanca extends EventEmitter {
   status() {
     const idadeMs = this.ultima.em ? Date.now() - this.ultima.em : null;
     const base = { idadeMs, semLeitura: false, mandaVazio: this.mandaVazio, origem: this.cfg ? this.cfg.origem : null, porta: this.cfg ? this.cfg.porta : null, erro: this.erro };
-    const serialOk = this.cfg && this.cfg.origem === "serial" && this.ultima.em && this.ultima.estado !== "erro";
+    // Porta aberta e nenhum quadro desde então: a balança que fica muda com o prato vazio está VAZIA.
+    if (this.cfg && this.cfg.origem === "serial" && this.proc && this.diag.aberta && this.abertaEm && !this.mandaVazio
+        && !this.quadrosDesdeAbrir && Date.now() - this.abertaEm > this.limiteSilencioMs()) {
+      return { estado: "vazia", kg: null, em: this.abertaEm, ...base, semLeitura: true };
+    }
+    const serialOk = this.cfg && this.cfg.origem === "serial" && this.ultima.em && !["erro", "detectando", "desligada"].includes(this.ultima.estado);
     if (serialOk && idadeMs > this.limiteSilencioMs()) {
-      // Balança que manda o zero ficou muda = desligada ou cabo solto. A que não manda (Prix 3 em "L") = prato vazio.
+      // Só a balança que PROVOU transmitir sem parar com o prato vazio pode estar "desligada ou com cabo solto".
       if (this.mandaVazio) return { ...this.ultima, ...base, estado: "sem-resposta", kg: null, erro: "A balança parou de responder (desligada ou cabo solto)." };
+      // A que fica muda com o prato vazio (Prix 3 do Galpão): silêncio = vazia
       return { ...this.ultima, ...base, semLeitura: true };
     }
     return { ...this.ultima, ...base };
   }
+
+  /** Libera a porta para o técnico testar (Detectar velocidade). O quiosque mostra "chame um atendente". */
+  pausarParaDetectar() {
+    this.parar();
+    this.anotar("porta liberada para o técnico detectar a velocidade");
+    this.atualizar({ estado: "detectando", kg: null });
+  }
+
+  /** Registro do que chega da balança (balanca.log na pasta de dados): para o suporte ver de longe. */
+  anotar(texto) {
+    if (!this.arquivoLog) return;
+    const linha = `${new Date().toISOString()} ${texto}\n`;
+    fs.appendFile(this.arquivoLog, linha, () => {});
+    if (++this.linhasLog % 200 === 0) {
+      fs.stat(this.arquivoLog, (e, st) => {
+        if (!e && st.size > 2 * 1024 * 1024) fs.rename(this.arquivoLog, this.arquivoLog + ".anterior", () => {});
+      });
+    }
+  }
 }
 
-/** Procura a velocidade certa: abre a porta em cada baud, manda ENQ e vê se vem leitura válida. */
-async function detectar(porta, bauds = [9600, 4800, 2400, 19200]) {
+/**
+ * Procura a velocidade certa: abre a porta em cada baud, manda ENQ e escuta. Só vale quadro reconhecido
+ * (peso, vazio, instável...): lixo de velocidade errada às vezes tem STX/CR e não pode "passar".
+ * A porta precisa estar livre: quem chama (Servico.detectarBalanca) fecha a leitura do programa antes.
+ * Balança que só transmite quando o peso muda: o técnico precisa colocar/tirar um peso durante o teste.
+ */
+async function detectar(porta, bauds = [9600, 4800, 2400, 19200], esperaMs = 5000) {
   if (process.platform !== "win32") return { ok: false, motivo: "Só no Windows." };
   const script = caminhoScript("balanca.ps1");
+  const valida = (l) => l && l.estado !== "ilegivel";
+  let ilegiveis = 0;
   for (const baud of bauds) {
     const r = await new Promise((resolve) => {
       const p = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script,
         "-Porta", porta, "-Baud", String(baud), "-DataBits", "8", "-Paridade", "None", "-StopBits", "One", "-Enq", "1", "-IntervaloMs", "250"], { windowsHide: true });
-      let buf = Buffer.alloc(0), linha = "", erro = null;
-      const fim = (v) => { try { p.kill(); } catch {} resolve(v); };
-      const to = setTimeout(() => fim(null), 3500);
+      let buf = Buffer.alloc(0), linha = "", erro = null, feito = false;
+      const fim = (v) => { if (feito) return; feito = true; clearTimeout(to); try { p.kill(); } catch {} resolve(v); };
+      const to = setTimeout(() => fim(null), esperaMs);
       p.stdout.setEncoding("utf8");
       p.stdout.on("data", (d) => {
         linha += d; let k;
@@ -326,17 +403,26 @@ async function detectar(porta, bauds = [9600, 4800, 2400, 19200]) {
           if (l.startsWith("ERR:")) erro = l.slice(4);
           if (l.startsWith("D:")) {
             buf = Buffer.concat([buf, Buffer.from(l.slice(2), "base64")]);
-            const { leituras } = parsearToledo(buf, 3);
-            if (leituras.length) { clearTimeout(to); fim({ baud, leitura: leituras[leituras.length - 1] }); }
+            const { leituras, resto } = parsearToledo(buf, 3);
+            buf = resto;
+            ilegiveis += leituras.filter((x) => !valida(x)).length;
+            const boas = leituras.filter(valida);
+            if (boas.length) fim({ baud, leitura: boas[boas.length - 1] });
           }
         }
       });
-      p.on("exit", () => { clearTimeout(to); resolve(erro ? { erro } : null); });
+      p.on("exit", () => fim(erro ? { erro } : null));
+      p.on("error", (e) => fim({ erro: e.message }));
     });
-    if (r && r.erro) return { ok: false, motivo: r.erro };
+    if (r && r.erro) {
+      const ocupada = /negad|denied|in use|em uso|acesso/i.test(r.erro);
+      return { ok: false, motivo: ocupada
+        ? `A porta ${porta} está ocupada por outro programa. Feche o "Pesagem Automática" do fornecedor ou outro programa que use a balança nessa porta (o PDV+ também, se ele estiver configurado com balança) e tente de novo. Detalhe: ${r.erro}`
+        : r.erro };
+    }
     if (r) return { ok: true, baud: r.baud, leitura: r.leitura };
   }
-  return { ok: false, motivo: "Nenhuma resposta válida. Confira o cabo (saída Prt2 da balança), a porta COM, o driver do adaptador USB-serial e a configuração da balança (9600, modo L). Veja também o painel Balança: diagnóstico." };
+  return { ok: false, motivo: `Nenhuma leitura válida em ${bauds.join(", ")}${ilegiveis ? " (chegaram dados, mas embaralhados)" : ""}. Esta balança pode transmitir só quando o peso muda: clique em "Detectar velocidade" de novo e, enquanto o teste roda (uns ${Math.round(bauds.length * esperaMs / 1000)} s), coloque e tire um peso da balança algumas vezes. Confira também o cabo (saída Prt2), a porta COM e a configuração da balança (9600, modo L).` };
 }
 
 export { Balanca, parsearToledo, interpretar, listarPortas, detectar, caminhoScript };

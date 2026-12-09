@@ -2,7 +2,7 @@
 // Roda no processo principal do Electron (e nos testes, sem Electron).
 import { EventEmitter } from "node:events";
 import * as dados from "./dados.js";
-import { Balanca } from "./balanca.js";
+import { Balanca, detectar } from "./balanca.js";
 import { Prato } from "./prato.js";
 import { Fluxo, classificar } from "./fluxo.js";
 import { Fila } from "./fila.js";
@@ -12,6 +12,7 @@ import { LeitorSerial } from "./leitor.js";
 import { lerCatalogo } from "./pdv.js";
 import { gerarRelatorio } from "./relatorio.js";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 
 const ATUALIZAR_CATALOGO_MS = 2 * 60000;
 
@@ -25,6 +26,7 @@ export class Servico extends EventEmitter {
     this.lerCat = lerCat;
     this.cat = null; this.erroCatalogo = null; this.lendoCatalogo = null;
     this.balanca = new Balanca();
+    this.balanca.arquivoLog = path.join(pasta, "balanca.log");
     this.prato = new Prato(this.balanca, this.cfg.prato);
     this.fila = new Fila(pasta);
     this.leitor = new LeitorSerial();
@@ -64,6 +66,8 @@ export class Servico extends EventEmitter {
 
   /** Por que o robô não pode usar a tela agora (null = pode). Aparece no painel e no relatório. */
   motivoOcupado() {
+    if (this.modoTecnico?.ligado) return "modo técnico: quiosque minimizado (Ctrl+Shift+M volta)";
+    if (this.painelEmUso?.()) return "atendente usando o painel";
     const f = this.fluxo;
     const sit = f.sit || { estado: "vazia" };
     if (!(f.fase === "inicio" || f.fase === "concluido")) return `cliente usando o quiosque (${f.fase})`;
@@ -72,14 +76,16 @@ export class Servico extends EventEmitter {
       return `balança não está vazia (${sit.estado}; leitura ${b.estado}${b.kg != null ? " " + b.kg + " kg" : ""}${b.semLeitura ? ", sem leitura" : ""})`;
     }
     const parado = Date.now() - f.ultimaAtividade;
-    if (parado <= 3000) return `quiosque mexido há ${(parado / 1000).toFixed(1)} s`;
+    if (parado <= 1500) return `quiosque mexido há ${(parado / 1000).toFixed(1)} s`;   // era 3 s (velocidade, 09/12)
     return null;
   }
 
   iniciar() {
     this.balanca.iniciar(this.cfg.balanca);
-    const ult = this.fila.itens.filter((i) => i.prato).map((i) => Date.parse(i.prato.em || i.criadoEm)).sort((a, b) => b - a)[0];
-    this.prato.restaurarTrava(ult);
+    // prato.em é número (ms); criadoEm é texto. Antes Date.parse(número) dava NaN e a trava nunca voltava.
+    const quando = (i) => (typeof i.prato.em === "number" ? i.prato.em : Date.parse(i.prato.em || i.criadoEm)) || 0;
+    const ult = this.fila.itens.filter((i) => i.prato).sort((a, b) => quando(b) - quando(a))[0];
+    this.prato.restaurarTrava(ult ? quando(ult) : 0, ult ? (ult.prato.brutoKg ?? ult.prato.liquidoKg) : 0);
     if (this.cfg.leitor.modo === "serial") this.leitor.iniciar(this.cfg.leitor);
     this.atualizarCatalogo().catch(() => {});
     this.timerCat = setInterval(() => this.atualizarCatalogo().catch(() => {}), ATUALIZAR_CATALOGO_MS);
@@ -88,21 +94,83 @@ export class Servico extends EventEmitter {
     this.robo.iniciar();
   }
 
+  /**
+   * Painel > Técnico > "Detectar velocidade". A porta COM só abre em um programa por vez: se for a porta que o
+   * próprio programa está lendo, ou ele já está recebendo leituras (aí a velocidade é a atual), ou fecha a
+   * leitura, testa e abre de novo.
+   */
+  async detectarBalanca(porta, detectarFn = detectar) {
+    const mesmaPorta = (a, b) => String(a || "").trim().toUpperCase() === String(b || "").trim().toUpperCase();
+    const c = this.cfg.balanca, b = this.balanca;
+    if (this.cfg.leitor.modo === "serial" && mesmaPorta(this.cfg.leitor.porta, porta)) {
+      return { ok: false, motivo: `A porta ${porta} está configurada para o LEITOR de código de barras (modo serial). Escolha outra porta para a balança.` };
+    }
+    const lendoEssa = c.ativa && c.origem === "serial" && mesmaPorta(c.porta, porta);
+    if (lendoEssa && b.proc && b.diag.reconhecidas > 0) {
+      return { ok: true, baud: c.baud, jaLendo: true, leitura: b.ultima };
+    }
+    if (lendoEssa) { b.pausarParaDetectar(); await new Promise((r) => setTimeout(r, 900)); }
+    try { return await detectarFn(porta); }
+    finally { if (lendoEssa) b.iniciar(this.cfg.balanca); }
+  }
+
   parar() {
     clearInterval(this.timer); clearInterval(this.timerCat);
     this.balanca.parar(); this.leitor.parar(); this.robo.parar(); this.ajudante?.parar();
   }
 
   tick() {
-    const e = this.fluxo.tick();
+    const e = this.comFotos(this.fluxo.tick());
+    e.robo = this.resumoRobo();
     this.emit("estado", e);
     return e;
+  }
+
+  /** O que o quiosque mostra agora (pedido pelo próprio quiosque a cada 1 s). */
+  estadoQuiosque() { return { ...this.comFotos(this.fluxo.estado()), robo: this.resumoRobo() }; }
+
+  /**
+   * Fotos do cadastro do PDV+ para o quiosque: endereço do arquivo guardado em <dados>/fotos (lerCatalogo).
+   * Cria objetos novos: o pedido que vai para a fila não leva endereço de foto.
+   */
+  comFotos(e) {
+    const url = (codigo) => {
+      const f = this.cat?.produtos.get(String(codigo))?.foto;
+      try { return f ? pathToFileURL(f).href : null; } catch { return null; }
+    };
+    if (e.bebidas?.length) e.bebidas = e.bebidas.map((b) => ({ ...b, foto: url(b.codigo) }));
+    if (e.adicionado) e.adicionado = { ...e.adicionado, foto: url(e.adicionado.codigo) };
+    return e;
+  }
+
+  /**
+   * Barrinha do quiosque (sempre visível, para o técnico): o que o robô está fazendo agora, com o andamento
+   * do lançamento, o motivo da espera e os contadores da fila.
+   */
+  resumoRobo() {
+    const r = this.robo.estado();
+    const c = this.fila.contagem();
+    const recente = r.ultimo && Date.now() - r.ultimo.em < 90000 ? r.ultimo : null;
+    let estado, texto, fracao = null;
+    if (this.modoTecnico?.ligado) { estado = "tecnico"; texto = "Modo técnico ligado: o robô está esperando (Ctrl+Shift+M volta)"; }
+    else if (r.pausado) { estado = "erro"; texto = `Robô parado: ${r.pausado} — libere no painel (Ctrl+Shift+P)`; }
+    else if (r.ocupado) { estado = "lancando"; texto = r.progresso?.texto || "Lançando…"; fracao = r.progresso?.fracao ?? null; }
+    else if (r.esperandoQuiosque) { estado = "esperando"; texto = `Robô esperando: ${r.motivoEspera || "quiosque livre"}`; }
+    else if ((c.aguardando || 0) > 0) { estado = "esperando"; texto = "Robô vai lançar o próximo pedido"; }
+    else if (recente) { estado = recente.ok ? "ok" : "erro"; texto = recente.ok ? recente.texto : `Erro: ${recente.texto}`; }
+    else { estado = "pronto"; texto = "Robô pronto"; }
+    return { estado, texto, fracao, fila: (c.aguardando || 0) + (c.lancando || 0), erros: (c.erro || 0) + (c.duvida || 0), pendentes: c.pendente || 0 };
   }
 
   async atualizarCatalogo() {
     if (this.lendoCatalogo) return this.lendoCatalogo;
     this.lendoCatalogo = (async () => {
-      try { this.cat = await this.lerCat(this.cfg.pastaPdv); this.erroCatalogo = null; }
+      try {
+        this.cat = await this.lerCat(this.cfg.pastaPdv, { pastaFotos: path.join(this.pasta, "fotos") });
+        this.erroCatalogo = null;
+        if (this.cat?.erroFotos && this.cat.erroFotos !== this.ultimoErroFotos) dados.registrar("fotos-erro", this.cat.erroFotos);
+        this.ultimoErroFotos = this.cat?.erroFotos || null;
+      }
       catch (e) { this.erroCatalogo = e.message; dados.registrar("catalogo-erro", e.message); }
       finally { this.lendoCatalogo = null; }
     })();
@@ -116,7 +184,8 @@ export class Servico extends EventEmitter {
     const c = classificar(t, this.cfg.fluxo);
     const ehProdutoNovo = this.cat && c?.tipo === "produto" && !this.cat.produtos.has(t);
     if (ehProdutoNovo && Date.now() - this.cat.lidoEm > 10000) await this.atualizarCatalogo();
-    const e = this.fluxo.codigo(t);
+    const e = this.comFotos(this.fluxo.codigo(t));
+    e.robo = this.resumoRobo();
     this.emit("estado", e);
     return e;
   }
@@ -139,6 +208,12 @@ export class Servico extends EventEmitter {
   async focarJanela(hwnd) {
     if (!this.ajudante || process.platform !== "win32") return false;
     try { const r = await this.ajudante.cmd({ cmd: "focar", hwnd: String(hwnd) }, 8000); return !!r.ok; } catch { return false; }
+  }
+
+  /** Recoloca a janela (quiosque) no topo das "sempre por cima", acima da barra de tarefas do Windows. */
+  async porCimaJanela(hwnd) {
+    if (!this.ajudante || process.platform !== "win32") return false;
+    try { const r = await this.ajudante.cmd({ cmd: "topo", hwnd: String(hwnd) }, 3000); return !!r.ok; } catch { return false; }
   }
 
   /** Diagnóstico do robô: mostra o que ele enxerga no PDV+ agora, sem clicar nem digitar. */
@@ -171,9 +246,10 @@ export class Servico extends EventEmitter {
       fila: this.fila.listar({ ativos: true }),
       historico: this.fila.listar().filter((i) => ["conferido", "descartado"].includes(i.status)).slice(0, 50),
       contagem: this.fila.contagem(),
-      catalogo: this.cat ? { produtos: this.cat.totalProdutos, codigosBarras: this.cat.codigosBarras, comandas: this.cat.comandas.size, lidoEm: this.cat.lidoEm } : null,
+      catalogo: this.cat ? { produtos: this.cat.totalProdutos, codigosBarras: this.cat.codigosBarras, comandas: this.cat.comandas.size, fotos: this.cat.fotos || 0, lidoEm: this.cat.lidoEm } : null,
       erroCatalogo: this.erroCatalogo,
       produtoKg: kg ? { codigo: kg.codigo, nome: kg.nome, preco: kg.preco, unidade: kg.unidade } : null,
+      modoTecnico: this.modoTecnico || null,
     };
   }
 }

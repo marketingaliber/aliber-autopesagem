@@ -22,6 +22,9 @@ não programa: explique em português simples, com passo a passo, e entregue sem
 - Código só números com até `comandaMaxDigitos` (4) = comanda; o resto = produto (código de barras ou código).
   Bebida precisa de código de barras cadastrado no PDV+ (prod_cod_barras) — no Galpão estava vazio.
 - Sem impressora. Cliente do piloto: leitor de código de barras; tela de PC comum; PDV+ instalado no mesmo PC.
+- DECISÃO 09/12/2026: o cliente terá DOIS COMPUTADORES. O do quiosque é dedicado: uma tela, quiosque por cima
+  (modo vidro) e o PDV+ dele é só do robô. O caixa fica em OUTRO PC. Não existe e não vai existir suporte a
+  dois monitores / caixa no mesmo PC (ideia descartada).
 
 ## Onde fica cada coisa
 - `core/balanca.js` + `core/ps/balanca.ps1` cópia do Aliber PDV (Toledo Prix 3 Plus, serial, protocolo auto,
@@ -75,18 +78,127 @@ não programa: explique em português simples, com passo a passo, e entregue sem
   (`fecharAviso`). PDV+ encontrado em comanda/aviso/quantidade (ex.: bipada "008" do cartão caiu no PDV+ e abriu a
   comanda 8) = descarta sem salvar e segue (`robo-recuperou`). Opção Técnico > "Durante o lançamento": vidro ou
   esconder o quiosque (`robo.quiosqueDurante`). Cartões de comanda do piloto têm código "008" (3 dígitos).
+- 0.2.6 (09/12, PC de teste do Galpão, PDV+ 20.5.2; testada trocando os arquivos direto em
+  %LOCALAPPDATA%\Programs\Aliber Autopesagem\resources\app; publicada no fim do dia 09/12):
+  - PDV+ aberto pelo INSTALADOR (atualização) roda como ADMINISTRADOR (manifesto é asInvoker, herda do instalador):
+    o Windows (UIPI) bloqueia clique/tecla de outro programa. Fechar e abrir pelo atalho. `robo.ps1` informa
+    `elevado`/`euElevado` em `janela` e o robô para com aviso claro.
+  - PDV+ 20.5.2: campo Identificador ignora texto unicode → números vão por teclas VK (`teclas`). Nesse PC nem as
+    teclas do SendInput do robô chegavam (as do computer use chegavam): reserva `teclasmsg`/`textomsg`
+    (PostMessage WM_KEYDOWN/WM_CHAR na FLUTTERVIEW) e salvar clicando no botão "CTRL+S - Salvar"; o robô aprende
+    `modoTecla`. Trilha anota `teclado` (quem está com o foco). Ctrl+A trocado por várias teclas "back".
+  - BALANÇA desse PC (balanca.log): quadro "STX 00.458 ETX" ~10x/s enquanto HÁ PESO (25 min sem parar com o prato
+    parado, oscilando 0,456 ↔ 0,458); MUDA quando o prato sai (não manda zero) e ao abrir a porta vazia. Antes, um
+    zero qualquer "ensinava" mandaVazio → silêncio virava "desligada ou cabo solto"; e abrir com a balança vazia
+    ficava "desconectada" até pôr peso. Agora: mandaVazio só com ≥10 zeros seguidos por ≥10 s (desaprende se
+    voltar igual depois de um silêncio); silêncio = vazia (o peso sai da tela em ~2,5 s); porta aberta sem
+    nenhum quadro (`quadrosDesdeAbrir`) = vazia depois do limite. Estabilidade: buraco máx. entre leituras
+    adaptável (`buracoMaxMs`: 600 ms numa balança de 10/s) e o tempo parado conta só até a ÚLTIMA leitura
+    (antes um prato tirado antes de estabilizar era registrado depois de sair).
+    NÃO FAZER (tentado e desfeito em 09/12): "manter o peso parado no silêncio" (peso ficava na tela vazia) e
+    "mesmo peso voltando em 15 s = mesmo prato" (o teste com o mesmo prato nunca registrava). Dois pratos de
+    peso igual são dois pratos.
+    Reabrir o programa: `restaurarTrava(em, kg)` (antes Date.parse(número) = NaN e nunca restaurava): até 10 min
+    depois do último prato trava até a balança esvaziar; o quiosque mostra "Retire o prato da balança / Este
+    prato já foi registrado" (antes dizia "Coloque seu prato" com o prato travado em cima).
+    `balanca.ps1` escreve "." a cada 2 s: se o programa fechar, o script morre e solta a COM (antes ficava vivo
+    segurando a porta com a balança muda → "Balança sem comunicação" depois de reabrir, até alguém pôr peso).
+    Registro bruto em %APPDATA%\Aliber Autopesagem\balanca.log (quadros, porta aberta, erros, aprendizado).
+  - PDV+ FECHANDO + QUIOSQUE MINIMIZANDO logo depois do robô mexer nas janelas (09/12, 13:00 e 13:59): tirados o
+    toque no Alt (keybd_event) e o SwitchToThisWindow (efeito Alt+Tab) do `Frente` (só restaura se minimizada +
+    AttachThreadInput/SetForegroundWindow) e a maximização do PDV+ que tinha entrado no mesmo dia. O vigia só
+    chama o ajudante para focar o quiosque 1x a cada 10 s. Se o PDV+ sumir, `Sem-Pdv` (robo.ps1) diz se ele
+    FECHOU e o código de saída (0 = mandaram fechar; outro = travou) — vai na trilha/registro.
+  - OCR do PDV+ 20.5.2 não lê o botão "1x" (dizia se a busca estava fechada): busca agora é "digita e confere"
+    (termo tem que aparecer na linha da busca antes do Enter; 2ª tentativa clica na lupa). O cursor "|" depois
+    do número da comanda saía como "1" ("8|" = "81"): tirado antes de conferir. Teclas por PostMessage: só
+    WM_CHAR funciona no Flutter (dígitos/texto e o Enter do campo Identificador); backspace por mensagem e o
+    Enter que escolhe o produto na busca NÃO. Por isso o "modo mensagem" é só reserva para o número da comanda e
+    não fica guardado entre lançamentos; dentro da comanda sempre teclas de verdade.
+  - OCR pela FOTO DA JANELA (PrintWindow PW_CLIENTONLY|PW_RENDERFULLCONTENT, bitmap 24 bits; reserva: foto da tela
+    se vier toda de uma cor). Teste de 09/12: a janela do Claude (no PC de teste) estava por cima do PDV+ e a foto
+    da TELA leu a barra lateral dela; um "8" qualquer foi aceito como número da comanda. Agora o número só vale
+    na tela Comandas, na altura do "Buscar" (aceita o cursor lido como "1": "8|" = "81"; depois do Enter confere
+    a comanda aberta). `teclas`/`texto`/clique real trazem o PDV+ de volta à frente antes (se outra janela pegou
+    o foco) e só digitam com ele na frente. A trilha anota `foto: janela|tela`.
+  - ATALHOS GLOBAIS (`globalShortcut`): Ctrl+Shift+P painel, Ctrl+Shift+M MODO TÉCNICO (antes só funcionavam com
+    o quiosque em foco; no vidro/foco no PDV+ não chegavam). Modo técnico (`tecnico` em main.js): minimiza o
+    quiosque, o robô ESPERA (`Servico.modoTecnico` no motivoOcupado), sem vigia de foco, o vidro não traz o
+    quiosque de volta; volta com Ctrl+Shift+M, bandeja ou painel; sozinho em 30 min. O robô também espera com
+    o atendente mexendo no painel (`painelEmUso`: focado + clique/tecla < 15 s, pings `painel:atividade`).
+    No vidro o painel não some mais: fica fora das fotos (`setContentProtection`) e deixa o clique passar;
+    vidro se desliga sozinho depois de 90 s (trava). Painel: "Descartar todas as pendências" e "Descartar
+    todos os erros / conferir" (`Fila.descartarTodos`, nunca aguardando/lançando) e "Descartar" no aguardando.
+  - PDV+ 20.5.2: o diálogo de QUANTIDADE tem teclado na tela (1-9, 00, 0, ⌫, CANCELAR, CONFIRMAR) e IGNORA os
+    números do teclado do computador (o "apagar" funciona). O robô clica nos botões (`botoesQuantidade`: relativos
+    ao rótulo "Quantidade", colunas -109/0/+108, linhas +99/+167/+235/+303, × escala) e no CONFIRMAR.
+  - INICIAR DO WINDOWS abrindo durante o lançamento (09/12): o robô usava Ctrl+A e Esc; com um Ctrl preso o Esc
+    vira Ctrl+Esc. Agora não há Esc nem Ctrl+A no robô: busca limpa com "apagar", cancelar = botão CANCELAR /
+    seta voltar / "Descartar e sair", salvar = botão "CTRL+S - Salvar" (Ctrl+S só se não achar o botão). Antes
+    de digitar o ajudante solta Ctrl/Shift presos (`SoltarModificadores`; trilha `soltou-tecla-presa`).
+  - BARRA DE TAREFAS do Windows aparecia por cima do quiosque quando o PDV+ ia para frente: `vidro.porCima()`
+    recoloca o quiosque no topo (comando `topo` do ajudante: SetWindowPos HWND_TOPMOST sem ativar/mover) a cada
+    400 ms no lançamento, logo depois e a cada 2 s (não usar `moveTop` do Electron: redimensiona com zoom).
+  - BARRINHA DO ROBÔ no TOPO do quiosque (antes rodapé) (pedido do técnico, 09/12): sempre visível, ~22 px, por cima até do
+    "Aguarde um instante". `Servico.resumoRobo()` vai junto do estado do quiosque (`e.robo`): pronto (verde),
+    esperando + MOTIVO (amarelo, linha correndo), lançando + passo + % (azul; `Robo.progresso`, o executor chama
+    `aoProgresso` em cada passo), erro / robô parado / modo técnico (vermelho); contadores Fila/Erros/Sem comanda.
+  - Modo técnico agora ESCONDE o quiosque (`hide`): com tela cheia o `minimize` às vezes não acontecia e o
+    quiosque ficava na tela com o robô parado esperando (teste 09/12: 54 s parado até o Ctrl+Shift+M desligar).
+  - `Frente` (robo.ps1): o toque no Alt voltou só como RESERVA quando o jeito sem teclas falha (sem ele o robô
+    não tirava o foco de outro programa, ex. a janela do Claude no PC de teste).
+  - (Descartado: caixa no mesmo PC com 2 monitores. Com o PC do quiosque dedicado, o vigia de foco a cada 2 s
+    e o leitor em modo teclado continuam como estão.)
+  - "Detectar velocidade" falhava porque a COM3 já estava aberta pela leitura do próprio programa:
+    `Servico.detectarBalanca` responde na hora se já está lendo quadros válidos, senão pausa a leitura
+    (estado "detectando" = quiosque pede atendente), testa e reabre. Só aceita quadro reconhecido.
+  - VELOCIDADE (09/12, depois do 1º lançamento certo no Galpão o dono achou "muuuito lento"): estimativa só do
+    robô 18 s → ~5 s (prato) e 32 s → ~9 s (prato + 2 bebidas), fora os ~2 s do "Carregando atendimento" do PDV+.
+    OCR: foto ampliada 1,5x (era 2x; se a tela vier "desconhecida" relê na hora em 2x), imagem passada na MEMÓRIA
+    (BMP + AsRandomAccessStream; se falhar 1x e o PNG funcionar, fica no PNG — trilha `via: mem|png`), leitura
+    PARCIAL (`regiao`, pixels da janela) para as conferências (número da comanda, termo na busca, peso).
+    Reaproveita a última leitura em vez de ler de novo; pausas menores (tecla 8+22 ms, clique msg 12/28+40 ms);
+    teclado da quantidade em lote (comando `cliques`, 70 ms entre botões); apaga só o que há na busca; Salvar
+    pelo botão já lido; `esperarTela` a cada 120-150 ms. Robô olha a fila a cada 0,3 s, começa 1,5 s depois do
+    último evento do quiosque (era 3 s), conferência no banco depois de 0,3 s. `robo-ok` registra `ms` (tempo
+    total) e a trilha com horário de cada passo: medir antes de mexer de novo.
+    NÃO baixar mais as pausas sem medir no PC: o Flutter do PDV+ perde teclas/cliques rápidos demais.
+    Medido no PC (trilha de 09/12 15h): leitura da tela inteira ~0,4-0,5 s, parcial ~0,35 s, `via: mem` funcionou.
+  - "object is not iterable (cannot read property Symbol(Symbol.iterator))" (09/12 15h, 1º teste da versão rápida):
+    o robô ficou rápido e leu a tela "Carregando atendimento…" logo depois do Enter no Identificador. Ela tem UMA
+    linha de texto e o PowerShell DESEMBRULHA o retorno de função (1 item vira o próprio objeto, 0 vira null) →
+    `linhas` chegava como objeto e o `for...of` do `reconhecer` quebrava. Corrigido nos dois lados: robo.ps1
+    `$l = @(Ler-Tela ...)` (sempre lista) e `normalizarOcr` no telapdv.js. Tela "carregando" reconhecida (é só
+    esperar) e tela com 0-1 linha não é relida em 2x (transição, não texto pequeno). Teste: PdvFalso
+    `carregando` + `desembrulha` (reproduz o erro na versão antiga). Cuidado com qualquer função do PowerShell
+    que devolve lista: usar `@(...)` ou `return ,$lista`.
+  - FOTO DO PRODUTO NO QUIOSQUE (pedido do dono, 09/12): o PDV+ guarda a foto DENTRO do banco (tabela `prod_foto`:
+    id_prod_foto, id_produto, foto BLOB PNG 600x600, principal, data_hora_*; Galpão: 85 fotos, ~25 MB, todas as
+    bebidas). `lerCatalogo(pasta, { pastaFotos })` (da CÓPIA do banco) escolhe 1 por produto (principal; empate =
+    alterada por último) e grava em %APPDATA%\Aliber Autopesagem\fotos\<id>-<hash10>.png só as que faltam (nome
+    muda quando a foto muda; as que saíram são apagadas; erro de foto nunca derruba o catálogo: `erroFotos`).
+    1ª leitura ~80 ms, depois ~20 ms (igual a antes). `Servico.comFotos` põe o endereço file:// em `bebidas[].foto`
+    e `adicionado.foto` (o pedido da fila NÃO leva foto); `Servico.estadoQuiosque()` é o que o quiosque pede.
+    `Fluxo.adicionado` {seq, codigo, nome, qtd}: 3 s (`adicionadoMs`) de foto grande + "Adicionado!" no lugar da
+    frase; não aparece com aviso, balança com problema, peso estabilizando (some ao pôr o prato e não volta) ou
+    "Registrado!". `seq` nunca zera (refaz a animação na mesma bebida). Lista "Seu pedido" com foto pequena.
+    CSP do quiosque: `img-src 'self' data: file:`. Bebida sem foto no PDV+ = como antes. No banco de teste só 2
+    bebidas têm código de barras (REFRIGERANTE LATA 7894900010015, H2OH 7896569405737): sem código não bipa.
+    Ver na tela: `S=/tmp/f DADOS=/tmp/d BANCO_PDV=/caminho/navi_db.db NODE_PATH=/opt/npm-tools/node_modules
+    xvfb-run -a node testes/electron-fotos.cjs` (config com balança "simulador").
 - Comanda 1 do PC do dono ficou com itens de teste (ALMOÇO 0,452 + FANTA 2L): o dono cancela.
 - UMA TELA SÓ, sem hardware (pedido do dono): MODO VIDRO (app/main.js `vidro`). Quiosque sempre por cima,
   em tela cheia, `setContentProtection` (fora das capturas: o OCR enxerga o PDV+ por baixo). Durante o
   lançamento (`executor.usaTela`): `setIgnoreMouseEvents(true)` + `setFocusable(false)` (mouse/teclado do robô
   chegam no PDV+), tela "Aguarde um instante…"; depois devolve o foco ao quiosque. Mesma técnica da faixa do
   Faturador. O robô de tela só começa com o quiosque livre (`Servico.quiosqueLivre`: início/concluído, balança
-  vazia, 3 s sem evento) para nenhuma bipada (modo teclado) cair no PDV+.
+  vazia, 1,5 s sem evento — era 3 s) para nenhuma bipada (modo teclado) cair no PDV+.
 - Alternativas se o vidro falhar no PC: mensagens direto na janela do PDV+ (PostMessage/UI Automation, sem
   foco) ou driver de monitor virtual (software gratuito). Sessão RDP em loopback: não (licença do Windows).
 
 ## Testes
-- `node testes/rodar.js` (fluxo, fila, robô, balança, leitor; banco real se o backup estiver na máquina).
+- `node testes/rodar.js` (fluxo, fila, robô, balança, leitor; banco real com `BANCO_PDV=/caminho/navi_db.db`).
+  NUNCA subir o banco do cliente para o GitHub (está no .gitignore: *.db).
 - `S=/tmp/fotos DADOS=/tmp/dados NODE_PATH=/opt/npm-tools/node_modules xvfb-run -a node testes/electron.cjs`
   abre o app com balança simulada e tira fotos (precisa de config.json em DADOS com pastaPdv e produtoKg).
 

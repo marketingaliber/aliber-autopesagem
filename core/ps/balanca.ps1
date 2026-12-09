@@ -28,6 +28,10 @@ try {
 [Console]::Out.WriteLine("OPEN")
 [Console]::Out.Flush()
 $enqByte = [byte[]](5)
+# Batimento: com a balanca muda (prato vazio) este script nao escreve nada e, se o programa fechar, nunca
+# perceberia: ficaria vivo segurando a porta COM (o programa reaberto nao conseguia abrir a porta).
+# Escrevendo "." a cada ~2 s, o cano quebrado da erro e o script sai, soltando a porta.
+$ultimaEscrita = [DateTime]::UtcNow
 try {
   while ($true) {
     if ($Enq -eq 1) { $sp.Write($enqByte, 0, 1) }
@@ -38,6 +42,11 @@ try {
       $lidos = $sp.Read($buf, 0, $n)
       [Console]::Out.WriteLine("D:" + [Convert]::ToBase64String($buf, 0, $lidos))
       [Console]::Out.Flush()
+      $ultimaEscrita = [DateTime]::UtcNow
+    } elseif (([DateTime]::UtcNow - $ultimaEscrita).TotalMilliseconds -ge 2000) {
+      [Console]::Out.WriteLine(".")
+      [Console]::Out.Flush()
+      $ultimaEscrita = [DateTime]::UtcNow
     }
   }
 } catch {

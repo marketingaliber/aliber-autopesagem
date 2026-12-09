@@ -2,7 +2,7 @@
 # Fica aberto recebendo um comando JSON por linha e respondendo um JSON por linha.
 #   janela   -> acha a janela do PDV+ (processo pdv_mais) e devolve posicao/tamanho/escala
 #   frente   -> traz a janela do PDV+ para frente (restaura se estiver minimizada)
-#   ocr      -> fotografa a janela do PDV+ e le os textos (OCR do Windows), com a posicao de cada palavra
+#   ocr      -> fotografa a JANELA do PDV+ (mesmo coberta; reserva: a tela) e le os textos (OCR do Windows)
 #   clicar   -> clique esquerdo em x,y (pixels da tela)
 #   teclas   -> lista de teclas: enter, esc, back, ctrl+a, ctrl+s, 0..9
 #   texto    -> digita texto (unicode)
@@ -21,6 +21,9 @@ public static class AliberTela {
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
   [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr hdc, uint flags);
+  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr depois, int x, int y, int cx, int cy, uint flags);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr h);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
@@ -45,7 +48,7 @@ public static class AliberTela {
 
   public static void Clicar(int x, int y) {
     SetCursorPos(x, y);
-    System.Threading.Thread.Sleep(60);
+    System.Threading.Thread.Sleep(30);
     INPUT[] a = new INPUT[2];
     a[0].type = 0; a[0].u.mi.dwFlags = 0x0002;   // botao esquerdo desce
     a[1].type = 0; a[1].u.mi.dwFlags = 0x0004;   // sobe
@@ -61,34 +64,54 @@ public static class AliberTela {
     Enviar(a);
   }
 
+  // Ctrl/Shift "presos" (para baixo sem ninguem apertando) viram atalho com a proxima tecla: Ctrl+Esc abre o
+  // Iniciar do Windows (teste de 09/12). Antes de digitar, solta o que estiver preso.
+  [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vk);
+  public static string SoltarModificadores() {
+    string soltou = "";
+    foreach (ushort vk in new ushort[] { 0xA2, 0xA3, 0xA0, 0xA1, 0x11, 0x10 }) {
+      if ((GetAsyncKeyState(vk) & 0x8000) != 0) { Tecla(vk, false); soltou += vk.ToString("X2") + " "; }
+    }
+    return soltou.Trim();
+  }
+
   public static void Unicode(string s) {
     foreach (char ch in s) {
       INPUT[] a = new INPUT[2];
       a[0].type = 1; a[0].u.ki.wScan = ch; a[0].u.ki.dwFlags = 0x0004;
       a[1].type = 1; a[1].u.ki.wScan = ch; a[1].u.ki.dwFlags = 0x0004 | 0x0002;
       Enviar(a);
-      System.Threading.Thread.Sleep(20);
+      System.Threading.Thread.Sleep(6);
     }
   }
 
   [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
   [DllImport("user32.dll")] public static extern void SwitchToThisWindow(IntPtr h, bool alt);
 
+  // Traz uma janela para frente. 1o jeito (sem simular teclas): restaura se estiver minimizada e anexa a entrada do
+  // teclado da janela da frente (AttachThreadInput). Se OUTRO programa estiver na frente o Windows bloqueia a troca
+  // (trava de primeiro plano): so ai, como reserva, um toque no Alt libera (tecnica conhecida). Sem
+  // SwitchToThisWindow (efeito de Alt+Tab) e sem maximizar o PDV+ (tirados em 09/12: suspeitos de minimizar o
+  // quiosque e fechar o PDV+). Teste de 09/12: sem o Alt de reserva, o robo nao tirava o foco da janela do Claude.
   public static bool Frente(IntPtr h) {
-    if (IsIconic(h)) ShowWindow(h, 9); else ShowWindow(h, 5);
-    // O Windows só deixa um programa em segundo plano trazer outra janela para frente depois de uma tecla:
-    // um toque no Alt destrava (tecnica conhecida; o Alt sozinho nao faz nada no PDV+)
+    if (IsIconic(h)) { ShowWindow(h, 9); System.Threading.Thread.Sleep(250); }
+    if (Trazer(h)) return true;
     keybd_event(0x12, 0, 0, UIntPtr.Zero);
     keybd_event(0x12, 0, 2, UIntPtr.Zero);
+    return Trazer(h);
+  }
+
+  static bool Trazer(IntPtr h) {
     IntPtr f = GetForegroundWindow();
     uint pid;
     uint t1 = GetWindowThreadProcessId(f, out pid);
     uint t2 = GetCurrentThreadId();
-    if (t1 != t2) AttachThreadInput(t2, t1, true);
+    bool anexou = false;
+    if (t1 != 0 && t1 != t2) anexou = AttachThreadInput(t2, t1, true);
     BringWindowToTop(h);
-    bool ok = SetForegroundWindow(h);
-    if (t1 != t2) AttachThreadInput(t2, t1, false);
-    if (!EstaNaFrente(h)) { SwitchToThisWindow(h, true); System.Threading.Thread.Sleep(150); }
+    SetForegroundWindow(h);
+    if (anexou) AttachThreadInput(t2, t1, false);
+    System.Threading.Thread.Sleep(80);
     return EstaNaFrente(h);
   }
 
@@ -117,13 +140,57 @@ public static class AliberTela {
     ScreenToClient(alvo, ref p);
     IntPtr pos = (IntPtr)(((p.Y & 0xFFFF) << 16) | (p.X & 0xFFFF));
     PostMessage(alvo, 0x0200, IntPtr.Zero, pos);          // WM_MOUSEMOVE
-    System.Threading.Thread.Sleep(40);
+    System.Threading.Thread.Sleep(12);
     PostMessage(alvo, 0x0201, (IntPtr)1, pos);            // WM_LBUTTONDOWN (MK_LBUTTON)
-    System.Threading.Thread.Sleep(60);
+    System.Threading.Thread.Sleep(28);
     PostMessage(alvo, 0x0202, IntPtr.Zero, pos);          // WM_LBUTTONUP
     System.Text.StringBuilder sb = new System.Text.StringBuilder(128);
     GetClassName(alvo, sb, 128);
     return sb.ToString();
+  }
+
+  // ---- teclas por MENSAGEM direto na janela do Flutter (reserva quando o SendInput nao chega) ----
+  public static void TeclaMensagem(IntPtr principal, ushort vk, char ch) {
+    IntPtr alvo = VistaFlutter(principal);
+    uint sc = MapVirtualKey(vk, 0);
+    IntPtr desce = (IntPtr)(1 | (sc << 16));
+    IntPtr sobe = (IntPtr)unchecked((int)(1 | (sc << 16) | (1u << 30) | (1u << 31)));
+    PostMessage(alvo, 0x0100, (IntPtr)vk, desce);                    // WM_KEYDOWN
+    if (ch != '\0') PostMessage(alvo, 0x0102, (IntPtr)ch, desce);    // WM_CHAR
+    System.Threading.Thread.Sleep(25);
+    PostMessage(alvo, 0x0101, (IntPtr)vk, sobe);                      // WM_KEYUP
+    System.Threading.Thread.Sleep(40);
+  }
+
+  // ---- quem esta com o teclado agora (diagnostico) ----
+  [StructLayout(LayoutKind.Sequential)] public struct GUITHREADINFO { public int cbSize, flags; public IntPtr hwndActive, hwndFocus, hwndCapture, hwndMenuOwner, hwndMoveSize, hwndCaret; public RECT rcCaret; }
+  [DllImport("user32.dll")] public static extern bool GetGUIThreadInfo(uint t, ref GUITHREADINFO g);
+  public static string Classe(IntPtr h) { if (h == IntPtr.Zero) return ""; System.Text.StringBuilder sb = new System.Text.StringBuilder(128); GetClassName(h, sb, 128); return sb.ToString(); }
+  public static string QuemTemTeclado() {
+    GUITHREADINFO g = new GUITHREADINFO(); g.cbSize = Marshal.SizeOf(typeof(GUITHREADINFO));
+    IntPtr f = GetForegroundWindow(); uint pid; uint t = GetWindowThreadProcessId(f, out pid);
+    string foco = GetGUIThreadInfo(t, ref g) ? Classe(g.hwndFocus) : "?";
+    string nome = ""; try { nome = System.Diagnostics.Process.GetProcessById((int)pid).ProcessName; } catch {}
+    return "frente=" + nome + "/" + Classe(f) + " foco=" + foco;
+  }
+
+  // ---- PDV+ aberto como administrador? (o Windows bloqueia clique/tecla de programa sem admin: UIPI) ----
+  [DllImport("kernel32.dll")] public static extern IntPtr OpenProcess(uint acesso, bool herdar, uint pid);
+  [DllImport("kernel32.dll")] public static extern IntPtr GetCurrentProcess();
+  [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr h);
+  [DllImport("advapi32.dll")] public static extern bool OpenProcessToken(IntPtr p, uint acesso, out IntPtr t);
+  [DllImport("advapi32.dll")] public static extern bool GetTokenInformation(IntPtr t, int classe, out int valor, int tam, out int ret);
+  static bool TokenElevado(IntPtr proc) {
+    IntPtr t; if (!OpenProcessToken(proc, 0x0008, out t)) return false;
+    int v = 0, r; bool ok = GetTokenInformation(t, 20, out v, 4, out r);   // 20 = TokenElevation
+    CloseHandle(t); return ok && v != 0;
+  }
+  public static bool EuElevado() { return TokenElevado(GetCurrentProcess()); }
+  public static bool JanelaElevada(IntPtr h) {
+    uint pid; GetWindowThreadProcessId(h, out pid);
+    IntPtr p = OpenProcess(0x1000, false, pid);   // PROCESS_QUERY_LIMITED_INFORMATION
+    if (p == IntPtr.Zero) return false;
+    bool e = TokenElevado(p); CloseHandle(p); return e;
   }
 
   public static bool EstaNaFrente(IntPtr h) {
@@ -158,29 +225,90 @@ function Esperar($op, [Type]$tipo) {
 }
 $script:motor = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
 $script:arqOcr = Join-Path $env:TEMP "aliber-autopesagem-ocr.png"
+$script:ocrMemoria = $true   # le a foto direto da memoria (rapido); vira $false se nao funcionar neste computador
+$script:ultimaVia = ""
 
-function Ler-Tela([int]$x, [int]$y, [int]$w, [int]$h) {
-  if ($null -eq $script:motor) { throw "O OCR do Windows nao esta disponivel neste computador." }
-  # foto ampliada 2x: o OCR acerta muito mais em letra pequena
-  $f = 2
-  $foto = New-Object System.Drawing.Bitmap $w, $h
-  $g = [System.Drawing.Graphics]::FromImage($foto)
-  $g.CopyFromScreen($x, $y, 0, 0, $foto.Size)
+# Foto do CONTEUDO da janela do PDV+ (PrintWindow): sai certa mesmo com outra janela por cima (quiosque, aviso do
+# Servidor da Loja, o proprio Claude no PC de teste). No PC do Galpao (09/12) a foto da TELA pegou outra janela
+# por cima do PDV+ e o robo se perdeu. Se a foto da janela vier vazia (algumas placas de video), usa a da tela.
+$script:fotoModo = "janela"
+function Foto-Janela($hwnd, $i) {
+  $bmp = New-Object System.Drawing.Bitmap $i.w, $i.h, ([System.Drawing.Imaging.PixelFormat]::Format24bppRgb)
+  if ($script:fotoModo -eq "janela") {
+    $ok = $false
+    $g = [System.Drawing.Graphics]::FromImage($bmp)
+    $hdc = $g.GetHdc()
+    try { $ok = [AliberTela]::PrintWindow($hwnd, $hdc, 3) } catch {}   # 3 = PW_CLIENTONLY | PW_RENDERFULLCONTENT
+    $g.ReleaseHdc($hdc); $g.Dispose()
+    if ($ok -and -not (Foto-Vazia $bmp)) { $script:ultimaFoto = "janela"; return $bmp }
+  }
+  $g = [System.Drawing.Graphics]::FromImage($bmp)
+  $g.CopyFromScreen($i.x, $i.y, 0, 0, $bmp.Size)
   $g.Dispose()
-  $grande = New-Object System.Drawing.Bitmap ($w * $f), ($h * $f)
+  $script:ultimaFoto = "tela"
+  return $bmp
+}
+# foto toda de uma cor so (preta/transparente) = PrintWindow nao funcionou nessa janela
+function Foto-Vazia($bmp) {
+  $c0 = $bmp.GetPixel([int]($bmp.Width / 2), [int]($bmp.Height / 2)).ToArgb()
+  for ($k = 1; $k -lt 12; $k++) {
+    for ($m = 1; $m -lt 12; $m++) {
+      if ($bmp.GetPixel([int]($bmp.Width * $k / 12), [int]($bmp.Height * $m / 12)).ToArgb() -ne $c0) { return $false }
+    }
+  }
+  return $true
+}
+
+function Ler-Tela($hwnd, $i, $reg, $escala) {
+  if ($null -eq $script:motor) { throw "O OCR do Windows nao esta disponivel neste computador." }
+  # regiao (opcional, pixels da janela): le so um pedaco (bem mais rapido) para as conferencias do robo
+  $x0 = 0; $y0 = 0; $w = [int]$i.w; $h = [int]$i.h
+  if ($null -ne $reg) {
+    $x0 = [math]::Max(0, [int]$reg.x); $y0 = [math]::Max(0, [int]$reg.y)
+    $w = [math]::Min([int]$reg.w, [int]$i.w - $x0); $h = [math]::Min([int]$reg.h, [int]$i.h - $y0)
+    if ($w -lt 20 -or $h -lt 10) { $x0 = 0; $y0 = 0; $w = [int]$i.w; $h = [int]$i.h }
+  }
+  $x = [int]$i.x + $x0; $y = [int]$i.y + $y0
+  # foto ampliada 1,5x (era 2x: 4x mais pixels e bem mais lento; o texto do PDV+ continua legivel para o OCR)
+  $f = 1.5
+  if ($null -ne $escala -and [double]$escala -ge 1) { $f = [double]$escala }   # o robo pede 2x se 1,5x nao reconheceu a tela
+  $foto = Foto-Janela $hwnd $i
+  $gw = [int]($w * $f); $gh = [int]($h * $f)
+  $grande = New-Object System.Drawing.Bitmap $gw, $gh, ([System.Drawing.Imaging.PixelFormat]::Format24bppRgb)
   $g = [System.Drawing.Graphics]::FromImage($grande)
-  $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
-  $g.DrawImage($foto, 0, 0, ($w * $f), ($h * $f))
+  $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBilinear
+  $g.DrawImage($foto, (New-Object System.Drawing.Rectangle 0, 0, $gw, $gh), (New-Object System.Drawing.Rectangle $x0, $y0, $w, $h), [System.Drawing.GraphicsUnit]::Pixel)
   $g.Dispose(); $foto.Dispose()
-  $grande.Save($script:arqOcr, [System.Drawing.Imaging.ImageFormat]::Png)
+  # na memoria (BMP), sem gravar/ler PNG do disco; reserva: o arquivo temporario de antes
+  $res = $null
+  $falhouMem = $false
+  if ($script:ocrMemoria) {
+    try {
+      $ms = New-Object System.IO.MemoryStream
+      $grande.Save($ms, [System.Drawing.Imaging.ImageFormat]::Bmp)
+      $ms.Position = 0
+      $ras = [System.IO.WindowsRuntimeStreamExtensions]::AsRandomAccessStream($ms)
+      $dec = Esperar ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($ras)) ([Windows.Graphics.Imaging.BitmapDecoder])
+      $sb = Esperar ($dec.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
+      $res = Esperar ($script:motor.RecognizeAsync($sb)) ([Windows.Media.Ocr.OcrResult])
+      $ms.Dispose()
+      $script:ultimaVia = "mem"
+    } catch { $res = $null; $falhouMem = $true }
+  }
+  if ($null -eq $res) {
+    $grande.Save($script:arqOcr, [System.Drawing.Imaging.ImageFormat]::Png)
+    $arq = Esperar ([Windows.Storage.StorageFile]::GetFileFromPathAsync($script:arqOcr)) ([Windows.Storage.StorageFile])
+    $fluxo = Esperar ($arq.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
+    try {
+      $dec = Esperar ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($fluxo)) ([Windows.Graphics.Imaging.BitmapDecoder])
+      $sb = Esperar ($dec.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
+      $res = Esperar ($script:motor.RecognizeAsync($sb)) ([Windows.Media.Ocr.OcrResult])
+    } finally { $fluxo.Dispose() }
+    # a memoria falhou e o arquivo funcionou: neste computador fica so no arquivo (nao perde tempo tentando de novo)
+    if ($falhouMem) { $script:ocrMemoria = $false }
+    $script:ultimaVia = "png"
+  }
   $grande.Dispose()
-  $arq = Esperar ([Windows.Storage.StorageFile]::GetFileFromPathAsync($script:arqOcr)) ([Windows.Storage.StorageFile])
-  $fluxo = Esperar ($arq.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
-  try {
-    $dec = Esperar ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($fluxo)) ([Windows.Graphics.Imaging.BitmapDecoder])
-    $sb = Esperar ($dec.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
-    $res = Esperar ($script:motor.RecognizeAsync($sb)) ([Windows.Media.Ocr.OcrResult])
-  } finally { $fluxo.Dispose() }
   $linhas = New-Object System.Collections.ArrayList
   foreach ($l in $res.Lines) {
     $pal = New-Object System.Collections.ArrayList
@@ -194,12 +322,34 @@ function Ler-Tela([int]$x, [int]$y, [int]$w, [int]$h) {
 }
 
 # ---------- janela do PDV+ ----------
+$script:pdvProc = $null
 function Achar-Janela {
   foreach ($nome in $Processos.Split(",")) {
     $ps = Get-Process -Name $nome.Trim() -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero }
-    foreach ($p in $ps) { return $p.MainWindowHandle }
+    foreach ($p in $ps) {
+      # guarda o processo (com a alca aberta) para saber o codigo de saida se ele fechar
+      if ($null -eq $script:pdvProc -or $script:pdvProc.Id -ne $p.Id) { $script:pdvProc = $p; try { [void]$p.Handle } catch {} }
+      return $p.MainWindowHandle
+    }
   }
   return [IntPtr]::Zero
+}
+
+# Mensagem quando nao acha a janela do PDV+: fechou (com codigo), sem janela, ou nunca esteve aberto.
+function Sem-Pdv {
+  $p = $script:pdvProc
+  if ($null -ne $p) {
+    $saiu = $false
+    try { $p.Refresh(); $saiu = $p.HasExited } catch {}
+    if ($saiu) {
+      $c = $null; try { $c = $p.ExitCode } catch {}
+      $quando = ""; try { $quando = $p.ExitTime.ToString("HH:mm:ss") } catch {}
+      $tipo = if ($null -eq $c) { "codigo desconhecido" } elseif ($c -eq 0) { "codigo 0 = fechamento normal (alguem ou algo mandou fechar)" } else { "codigo $c (0x{0:X8}) = o PDV+ travou/caiu" -f $c }
+      return "O PDV+ fechou as $quando ($tipo)."
+    }
+    return "O PDV+ esta rodando mas sem janela visivel."
+  }
+  return "O PDV+ nao esta aberto."
 }
 
 function Info-Janela($h) {
@@ -209,8 +359,10 @@ function Info-Janela($h) {
   [void][AliberTela]::ClientToScreen($h, [ref]$pt)
   $dpi = 96
   try { $dpi = [AliberTela]::GetDpiForWindow($h) } catch {}
+  $elev = $false; $eu = $false
+  try { $elev = [AliberTela]::JanelaElevada($h); $eu = [AliberTela]::EuElevado() } catch {}
   return [ordered]@{ ok = $true; x = $pt.X; y = $pt.Y; w = $r.R; h = $r.B; escala = [math]::Round($dpi / 96.0, 3);
-    minimizada = [AliberTela]::IsIconic($h); naFrente = [AliberTela]::EstaNaFrente($h) }
+    minimizada = [AliberTela]::IsIconic($h); naFrente = [AliberTela]::EstaNaFrente($h); elevado = $elev; euElevado = $eu }
 }
 
 $VK = @{ enter = 0x0D; esc = 0x1B; back = 0x08; tab = 0x09; ctrl = 0x11; a = 0x41; s = 0x53 }
@@ -221,10 +373,10 @@ function Apertar([string]$t) {
   foreach ($m in $mods) { [AliberTela]::Tecla([uint16]$VK[$m], $true) }
   if ($tecla -match '^[0-9]$') { $vk = 0x30 + [int]$tecla } else { $vk = $VK[$tecla] }
   if ($null -eq $vk) { throw "Tecla desconhecida: $t" }
-  [AliberTela]::Tecla([uint16]$vk, $true); Start-Sleep -Milliseconds 25; [AliberTela]::Tecla([uint16]$vk, $false)
+  [AliberTela]::Tecla([uint16]$vk, $true); Start-Sleep -Milliseconds 8; [AliberTela]::Tecla([uint16]$vk, $false)
   [array]::Reverse($mods)
   foreach ($m in $mods) { [AliberTela]::Tecla([uint16]$VK[$m], $false) }
-  Start-Sleep -Milliseconds 60
+  Start-Sleep -Milliseconds 22
 }
 
 function Responder($obj) { [Console]::Out.WriteLine(($obj | ConvertTo-Json -Compress -Depth 8)); [Console]::Out.Flush() }
@@ -242,20 +394,22 @@ while ($true) {
     $h = Achar-Janela
     switch ($c.cmd) {
       "janela" {
-        if ($h -eq [IntPtr]::Zero) { Responder ([ordered]@{ id = $id; ok = $false; erro = "O PDV+ nao esta aberto." }) }
+        if ($h -eq [IntPtr]::Zero) { Responder ([ordered]@{ id = $id; ok = $false; erro = (Sem-Pdv) }) }
         else { $i = Info-Janela $h; $i.id = $id; Responder $i }
       }
       "frente" {
-        if ($h -eq [IntPtr]::Zero) { throw "O PDV+ nao esta aberto." }
-        for ($i = 0; $i -lt 3 -and -not [AliberTela]::EstaNaFrente($h); $i++) { [void][AliberTela]::Frente($h); Start-Sleep -Milliseconds 300 }
+        if ($h -eq [IntPtr]::Zero) { throw (Sem-Pdv) }
+        for ($i = 0; $i -lt 3 -and -not [AliberTela]::EstaNaFrente($h); $i++) { [void][AliberTela]::Frente($h); Start-Sleep -Milliseconds 150 }
         Responder ([ordered]@{ id = $id; ok = [AliberTela]::EstaNaFrente($h) })
       }
       "ocr" {
-        if ($h -eq [IntPtr]::Zero) { throw "O PDV+ nao esta aberto." }
+        if ($h -eq [IntPtr]::Zero) { throw (Sem-Pdv) }
         $i = Info-Janela $h
         if ($i.minimizada -or $i.w -lt 100) { throw "A janela do PDV+ esta minimizada." }
-        $l = Ler-Tela $i.x $i.y $i.w $i.h
-        Responder ([ordered]@{ id = $id; ok = $true; janela = $i; linhas = $l })
+        # @(...) = sempre lista: o PowerShell "desembrulha" o retorno de funcao (1 linha de texto virava objeto e
+        # 0 linhas virava null; ex.: tela "Carregando atendimento" -> "object is not iterable" no robo, 09/12)
+        $l = @(Ler-Tela $h $i $c.regiao $c.escala)
+        Responder ([ordered]@{ id = $id; ok = $true; janela = $i; linhas = $l; foto = $script:ultimaFoto; via = $script:ultimaVia; parcial = ($null -ne $c.regiao) })
       }
       "focar" {
         $alvo = [IntPtr]([long]$c.hwnd)
@@ -264,37 +418,74 @@ while ($true) {
         Responder ([ordered]@{ id = $id; ok = $ok })
       }
       "foto" {
-        if ($h -eq [IntPtr]::Zero) { throw "O PDV+ nao esta aberto." }
+        if ($h -eq [IntPtr]::Zero) { throw (Sem-Pdv) }
         $i = Info-Janela $h
         if ($i.minimizada -or $i.w -lt 100) { throw "A janela do PDV+ esta minimizada." }
-        $bmp = New-Object System.Drawing.Bitmap $i.w, $i.h
-        $g = [System.Drawing.Graphics]::FromImage($bmp)
-        $g.CopyFromScreen($i.x, $i.y, 0, 0, $bmp.Size)
-        $g.Dispose()
+        $bmp = Foto-Janela $h $i
         $bmp.Save([string]$c.caminho, [System.Drawing.Imaging.ImageFormat]::Png)
         $bmp.Dispose()
         Responder ([ordered]@{ id = $id; ok = $true; caminho = [string]$c.caminho })
       }
       "clicar" {
-        if ($h -eq [IntPtr]::Zero) { throw "O PDV+ nao esta aberto." }
+        if ($h -eq [IntPtr]::Zero) { throw (Sem-Pdv) }
         if ($c.modo -eq "real") {
           # clique de mouse de verdade (precisa que nada esteja por cima do PDV+ no ponto do clique)
+          if (-not [AliberTela]::EstaNaFrente($h)) { [void][AliberTela]::Frente($h); Start-Sleep -Milliseconds 250 }
           if (-not [AliberTela]::EstaNaFrente($h)) { throw "O PDV+ saiu da frente antes do clique." }
           [AliberTela]::Clicar([int]$c.x, [int]$c.y); $classe = "real"
         } else {
           $classe = [AliberTela]::ClicarMensagem($h, [int]$c.x, [int]$c.y)
         }
-        Start-Sleep -Milliseconds 150
+        Start-Sleep -Milliseconds 40
         Responder ([ordered]@{ id = $id; ok = $true; alvo = $classe })
       }
       "teclas" {
+        if ($h -eq [IntPtr]::Zero) { throw (Sem-Pdv) }
+        if (-not [AliberTela]::EstaNaFrente($h)) { [void][AliberTela]::Frente($h); Start-Sleep -Milliseconds 250 }
         if (-not [AliberTela]::EstaNaFrente($h)) { throw "O PDV+ saiu da frente antes de digitar." }
+        $soltou = [AliberTela]::SoltarModificadores()
         foreach ($t in $c.lista) { Apertar ([string]$t) }
+        Responder ([ordered]@{ id = $id; ok = $true; soltou = $soltou })
+      }
+      "teclasmsg" {
+        if ($h -eq [IntPtr]::Zero) { throw (Sem-Pdv) }
+        foreach ($t in $c.lista) {
+          $k = ([string]$t).ToLower()
+          if ($k -match '^[0-9]$') { [AliberTela]::TeclaMensagem($h, [uint16](0x30 + [int]$k), [char]$k) }
+          elseif ($k -eq "back") { [AliberTela]::TeclaMensagem($h, [uint16]0x08, [char]8) }
+          elseif ($k -eq "enter") { [AliberTela]::TeclaMensagem($h, [uint16]0x0D, [char]13) }
+          else { throw "Tecla por mensagem nao suportada: $t" }
+        }
         Responder ([ordered]@{ id = $id; ok = $true })
       }
+      "textomsg" {
+        if ($h -eq [IntPtr]::Zero) { throw (Sem-Pdv) }
+        $alvo = [AliberTela]::VistaFlutter($h)
+        foreach ($ch in ([string]$c.t).ToCharArray()) { [void][AliberTela]::PostMessage($alvo, 0x0102, [IntPtr][int]$ch, [IntPtr]1); Start-Sleep -Milliseconds 20 }
+        Responder ([ordered]@{ id = $id; ok = $true })
+      }
+      "cliques" {
+        if ($h -eq [IntPtr]::Zero) { throw (Sem-Pdv) }
+        $intervalo = 70; if ($c.intervalo) { $intervalo = [int]$c.intervalo }
+        foreach ($pt in $c.lista) { [void][AliberTela]::ClicarMensagem($h, [int]$pt.x, [int]$pt.y); Start-Sleep -Milliseconds $intervalo }
+        Responder ([ordered]@{ id = $id; ok = $true })
+      }
+      "topo" {
+        # quiosque de volta para o topo das janelas "sempre por cima" (acima da barra de tarefas), sem ativar,
+        # sem mover e sem mudar o tamanho: HWND_TOPMOST + SWP_NOSIZE|SWP_NOMOVE|SWP_NOACTIVATE
+        $alvo = [IntPtr]([long]$c.hwnd)
+        $ok = [AliberTela]::SetWindowPos($alvo, [IntPtr](-1), 0, 0, 0, 0, 0x0013)
+        Responder ([ordered]@{ id = $id; ok = $ok })
+      }
+      "teclado" {
+        Responder ([ordered]@{ id = $id; ok = $true; quem = [AliberTela]::QuemTemTeclado() })
+      }
       "texto" {
+        if ($h -eq [IntPtr]::Zero) { throw (Sem-Pdv) }
+        if (-not [AliberTela]::EstaNaFrente($h)) { [void][AliberTela]::Frente($h); Start-Sleep -Milliseconds 250 }
         if (-not [AliberTela]::EstaNaFrente($h)) { throw "O PDV+ saiu da frente antes de digitar." }
-        [AliberTela]::Unicode([string]$c.t); Start-Sleep -Milliseconds 80
+        [void][AliberTela]::SoltarModificadores()
+        [AliberTela]::Unicode([string]$c.t); Start-Sleep -Milliseconds 30
         Responder ([ordered]@{ id = $id; ok = $true })
       }
       default { throw "Comando desconhecido: $($c.cmd)" }

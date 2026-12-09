@@ -38,7 +38,8 @@ export function confere(antes, depois, pedido) {
 }
 
 /** Conferência pelo banco do PDV+. `ler` pode ser trocado nos testes. */
-export function conferenciaPdv(pastaPdv, { ler = itensDaComanda, tempoLimiteMs = 20000, intervaloMs = 1500 } = {}) {
+// Depois de salvar: primeira olhada no banco em 0,3 s (antes esperava 1,5 s), depois a cada 0,7 s até 20 s.
+export function conferenciaPdv(pastaPdv, { ler = itensDaComanda, tempoLimiteMs = 20000, intervaloMs = 700, primeiraMs = 300 } = {}) {
   return {
     async antes(pedido) {
       const r = await ler(pastaPdv(), pedido.comanda);
@@ -47,9 +48,10 @@ export function conferenciaPdv(pastaPdv, { ler = itensDaComanda, tempoLimiteMs =
     },
     async depois(pedido, antes) {
       const fim = Date.now() + tempoLimiteMs;
-      let ult = null;
+      let ult = null, espera = primeiraMs;
       while (Date.now() < fim) {
-        await new Promise((r) => setTimeout(r, intervaloMs));
+        await new Promise((r) => setTimeout(r, espera));
+        espera = intervaloMs;
         try { ult = confere(antes, await ler(pastaPdv(), pedido.comanda), pedido); if (ult.ok) return ult; } catch {}
       }
       return ult || { ok: false, faltam: esperado(pedido), novos: [] };
@@ -60,10 +62,12 @@ export function conferenciaPdv(pastaPdv, { ler = itensDaComanda, tempoLimiteMs =
 export const conferenciaSimulada = { async antes() { return { itens: [] }; }, async depois() { return { ok: true, faltam: [], novos: [] }; } };
 
 export class Robo {
-  constructor({ fila, executor, conferencia, registrar = () => {}, intervaloMs = 1000, vidro = null, podeUsarTela = () => true, motivoOcupado = () => null }) {
+  constructor({ fila, executor, conferencia, registrar = () => {}, intervaloMs = 300, vidro = null, podeUsarTela = () => true, motivoOcupado = () => null }) {
     Object.assign(this, { fila, executor, conferencia, registrar, intervaloMs, vidro, podeUsarTela, motivoOcupado });
     this.forcar = null; this.esperaDesde = 0; this.motivoEspera = null;
     this.ocupado = false; this.pausado = null; this.timer = null; this.atual = null; this.ultimoErro = null; this.esperandoQuiosque = false;
+    this.progresso = null;   // { fracao 0..1, texto } enquanto lança (barrinha do quiosque)
+    this.ultimo = null;      // { ok, comanda, texto, em } do último lançamento
   }
 
   iniciar() { if (!this.timer) this.timer = setInterval(() => this.ciclo().catch((e) => this.registrar("robo-erro", e.message)), this.intervaloMs); }
@@ -72,7 +76,7 @@ export class Robo {
   retomar() { this.pausado = null; }
   trocar({ executor, conferencia }) { if (executor) this.executor = executor; if (conferencia) this.conferencia = conferencia; }
 
-  estado() { return { ocupado: this.ocupado, pausado: this.pausado, atual: this.atual, ultimoErro: this.ultimoErro, modo: this.executor?.nome || "?", esperandoQuiosque: this.esperandoQuiosque, motivoEspera: this.esperandoQuiosque ? this.motivoEspera : null }; }
+  estado() { return { ocupado: this.ocupado, pausado: this.pausado, atual: this.atual, ultimoErro: this.ultimoErro, modo: this.executor?.nome || "?", esperandoQuiosque: this.esperandoQuiosque, motivoEspera: this.esperandoQuiosque ? this.motivoEspera : null, progresso: this.progresso, ultimo: this.ultimo }; }
 
   /** Atendente mandou lançar agora (ignora a espera pelo quiosque livre, só para este pedido). */
   lancarAgora(id) { this.forcar = id; this.retomar(); }
@@ -111,6 +115,14 @@ export class Robo {
   }
 
   async processar(item) {
+    this.progresso = { fracao: 0.02, texto: `Comanda ${item.comanda}: lendo a comanda no PDV+` };
+    if (this.executor) this.executor.aoProgresso = (p) => { this.progresso = { fracao: p.fracao, texto: `Comanda ${item.comanda}: ${p.texto}` }; };
+    try { await this.processarItem(item); }
+    finally { this.progresso = null; if (this.executor) this.executor.aoProgresso = null; }
+  }
+
+  async processarItem(item) {
+    const inicio = Date.now();
     this.fila.marcar(item.id, "lancando", { tentativas: (item.tentativas || 0) + 1, erro: null });
     let antes;
     try {
@@ -119,6 +131,7 @@ export class Robo {
       // não conseguiu ler o banco ou a comanda está fechando: nada foi feito no PDV+
       this.fila.marcar(item.id, "erro", { erro: e.message, ultimoErro: e.message, nadaLancado: true });
       this.ultimoErro = e.message;
+      this.ultimo = { ok: false, comanda: item.comanda, texto: `Comanda ${item.comanda}: ${e.message}`, em: Date.now() };
       return;
     }
     try {
@@ -131,18 +144,24 @@ export class Robo {
       const diagnostico = e.trilha || e.foto ? { trilha: (e.trilha || []).slice(-60), foto: e.foto || null, em: new Date(Date.now()).toISOString() } : undefined;
       this.fila.marcar(item.id, seguro ? "erro" : "duvida", { erro: e.message, ultimoErro: e.message, nadaLancado: seguro, ...(diagnostico ? { diagnostico } : {}) });
       this.ultimoErro = e.message;
+      this.ultimo = { ok: false, comanda: item.comanda, texto: `Comanda ${item.comanda}: ${e.message}`, em: Date.now() };
       this.registrar("robo-falhou", { id: item.id, comanda: item.comanda, tentativa: (item.tentativas || 0) + 1, erro: e.message, seguro, foto: e.foto || null, trilha: (e.trilha || []).slice(-60) });
       if (e.pausar || !seguro) this.pausar(seguro ? e.message : `Pedido da comanda ${item.comanda} ficou em dúvida. Confira no PDV+ e libere o robô.`);
       return;
     }
+    this.progresso = { fracao: 0.95, texto: `Comanda ${item.comanda}: conferindo no PDV+` };
     const r = await this.conferencia.depois(item, antes);
     if (r.ok) {
       this.fila.marcar(item.id, "conferido", { nadaLancado: false });
       this.ultimoErro = null;
-      this.registrar("robo-ok", { id: item.id, comanda: item.comanda });
+      const ms = Date.now() - inicio;
+      this.ultimo = { ok: true, comanda: item.comanda, texto: `Lançado na comanda ${item.comanda} em ${(ms / 1000).toFixed(1).replace(".", ",")} s`, em: Date.now() };
+      // tempo total e passo a passo (com horário) também quando dá certo: é assim que se mede o que está lento
+      this.registrar("robo-ok", { id: item.id, comanda: item.comanda, ms, trilha: this.executor.ultimaTrilha?.() });
     } else {
       const falta = r.faltam.map((f) => `${f.codigo} (${String(f.qtd).replace(".", ",")})`).join(", ");
       this.fila.marcar(item.id, "duvida", { erro: `Lancei, mas não encontrei no banco do PDV+: ${falta}. Confira a comanda ${item.comanda}.`, nadaLancado: false });
+      this.ultimo = { ok: false, comanda: item.comanda, texto: `Comanda ${item.comanda}: o PDV+ não confirmou o lançamento`, em: Date.now() };
       this.pausar(`Comanda ${item.comanda}: o banco não confirmou o lançamento. Confira e libere o robô.`);
     }
   }

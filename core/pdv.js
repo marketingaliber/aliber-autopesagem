@@ -6,7 +6,9 @@
 //
 // Usos:
 //   lerCatalogo   produtos (código interno + códigos de barras) e números de comanda, para o quiosque
+//                 (+ foto principal de cada produto, guardada em pastaFotos para o quiosque mostrar)
 //   itensDaComanda  itens lançados numa comanda aberta, para o robô conferir o que lançou
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -68,12 +70,76 @@ async function comCopia(pasta, fn) {
 
 function exigir(cond, msg) { if (!cond) { const e = new Error(msg); e.semEstrutura = true; throw e; } }
 
+/** Tipo da imagem pelos primeiros bytes (as fotos do PDV+ são PNG; aceita JPG, GIF e WEBP). */
+export function tipoImagem(b) {
+  if (!b || b.length < 12) return null;
+  if (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return "png";
+  if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return "jpg";
+  if (b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46) return "gif";
+  if (b.toString("latin1", 0, 4) === "RIFF" && b.toString("latin1", 8, 12) === "WEBP") return "webp";
+  return null;
+}
+
+const NOME_FOTO = /^[A-Za-z0-9_-]+-[0-9a-f]{10}\.(png|jpg|gif|webp)(\.tmp)?$/;
+
+/**
+ * Fotos dos produtos para o quiosque (tabela prod_foto: a imagem fica DENTRO do banco). Escolhe 1 por produto
+ * (a principal; empate = a alterada por último) e grava em pastaFotos só as que ainda não estão lá: o nome do
+ * arquivo muda quando a foto muda no PDV+ (id + data de alteração + tamanho). Fotos que saíram são apagadas.
+ * Lê da CÓPIA do banco, como o resto. Põe `foto` (caminho do arquivo) no produto. Devolve quantas fotos.
+ */
+function guardarFotos(db, ts, porId, pastaFotos) {
+  if (!pastaFotos || !ts.has("prod_foto")) return 0;
+  const fc = colunas(db, "prod_foto");
+  if (!["id_prod_foto", "id_produto", "foto"].every((c) => fc.has(c))) return 0;
+  const datas = ["data_hora_ultima_alteracao", "data_hora_criado"].filter((c) => fc.has(c)).map((c) => "f." + c);
+  const alterado = datas.length ? `coalesce(${datas.join(", ")}, '')` : "''";
+  const principal = fc.has("principal") ? "coalesce(f.principal, 0)" : "0";
+  const vivo = fc.has("data_hora_deletado") ? " and f.data_hora_deletado is null" : "";
+  const metas = db.prepare(`select f.id_prod_foto as id, f.id_produto as produto, ${principal} as principal, ${alterado} as alterado,
+      length(f.foto) as tam from prod_foto f where f.foto is not null${vivo}`).all();
+  const escolhida = new Map();
+  for (const m of metas) {
+    const k = String(m.produto), a = escolhida.get(k);
+    const melhor = !a || Number(m.principal) > Number(a.principal) || (Number(m.principal) === Number(a.principal) && String(m.alterado) > String(a.alterado));
+    if (melhor) escolhida.set(k, m);
+  }
+  fs.mkdirSync(pastaFotos, { recursive: true });
+  const pegar = db.prepare("select foto from prod_foto where id_prod_foto = ?");
+  const usados = new Set();
+  let n = 0;
+  for (const [idProduto, m] of escolhida) {
+    const p = porId.get(idProduto);
+    if (!p || !(Number(m.tam) > 0)) continue;
+    const marca = crypto.createHash("sha1").update(`${m.id}|${m.alterado}|${m.tam}`).digest("hex").slice(0, 10);
+    const base = `${String(m.id).replace(/[^A-Za-z0-9-]/g, "_").slice(0, 60)}-${marca}`;
+    let arq = ["png", "jpg", "gif", "webp"].map((x) => path.join(pastaFotos, `${base}.${x}`)).find((a) => fs.existsSync(a));
+    if (!arq) {
+      const blob = pegar.get(m.id)?.foto;
+      if (!blob || !blob.length) continue;
+      const buf = Buffer.from(blob);
+      const ext = tipoImagem(buf);
+      if (!ext) continue;                    // não é uma imagem que o quiosque consiga mostrar
+      arq = path.join(pastaFotos, `${base}.${ext}`);
+      fs.writeFileSync(arq + ".tmp", buf);
+      fs.renameSync(arq + ".tmp", arq);
+    }
+    p.foto = arq;
+    usados.add(path.basename(arq));
+    n++;
+  }
+  // foto trocada ou apagada no PDV+: o arquivo antigo sai (só arquivos com o nosso padrão de nome)
+  for (const f of fs.readdirSync(pastaFotos)) if (NOME_FOTO.test(f) && !usados.has(f)) fs.rmSync(path.join(pastaFotos, f), { force: true });
+  return n;
+}
+
 /**
  * Catálogo para o quiosque:
- *   produtos: Map código -> { id, codigo, nome, preco, unidade }   (chaves: código interno e códigos de barras)
+ *   produtos: Map código -> { id, codigo, nome, preco, unidade, foto? }   (chaves: código interno e códigos de barras)
  *   comandas: Set de números cadastrados
+ *   pastaFotos (opcional): onde guardar as fotos dos produtos (foto = caminho do arquivo)
  */
-export async function lerCatalogo(pasta) {
+export async function lerCatalogo(pasta, { pastaFotos = null } = {}) {
   return comCopia(pasta, (db) => {
     const ts = tabelas(db);
     exigir(ts.has("produto"), "O banco do PDV+ não tem a tabela de produtos.");
@@ -109,7 +175,10 @@ export async function lerCatalogo(pasta) {
         if (n > 0) comandas.add(n);
       }
     }
-    return { produtos, comandas, codigosBarras, totalProdutos: porId.size, lidoEm: Date.now() };
+    // fotos nunca derrubam o catálogo: sem foto o quiosque funciona igual
+    let fotos = 0, erroFotos = null;
+    try { fotos = guardarFotos(db, ts, porId, pastaFotos); } catch (e) { erroFotos = e.message; }
+    return { produtos, comandas, codigosBarras, totalProdutos: porId.size, fotos, erroFotos, lidoEm: Date.now() };
   });
 }
 

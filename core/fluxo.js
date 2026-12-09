@@ -15,6 +15,7 @@ export const PADRAO_FLUXO = {
   inatividadeS: 20,        // sem nenhum evento por esse tempo: volta para o início
   concluidoMs: 4000,       // tempo da tela "Registrado!"
   avisoMs: 3500,           // tempo dos avisos (comanda não encontrada etc.)
+  adicionadoMs: 3000,      // tempo da foto grande do produto que acabou de ser bipado ("Adicionado!")
   comandaMaxDigitos: 4,    // código só com números e até N dígitos = comanda; mais que isso = produto
   comandaPrefixo: "",      // se os cartões de comanda tiverem prefixo no código de barras (ex.: "CMD")
 };
@@ -57,12 +58,13 @@ export class Fluxo {
     this.pedido = { prato: null, bebidas: [], comanda: null };
     this.aviso = null;             // { texto, detalhe, cor, ate }
     this.concluido = null;         // { comanda, ate, id }
+    this.adicionado = null;        // { seq, codigo, nome, qtd, em }: produto que acabou de ser bipado (foto grande)
     this.ultimaAtividade = this.agora();
     this.sit = null;
   }
 
   tocar() { this.ultimaAtividade = this.agora(); }
-  avisar(texto, detalhe = "", cor = "aviso") { this.aviso = { texto, detalhe, cor, ate: this.agora() + this.cfg.avisoMs }; }
+  avisar(texto, detalhe = "", cor = "aviso") { this.aviso = { texto, detalhe, cor, ate: this.agora() + this.cfg.avisoMs }; this.adicionado = null; }
   temAlgo() { return !!(this.pedido.prato || this.pedido.bebidas.length); }
 
   /** Chamar a cada leitura da balança e a cada ~250 ms. */
@@ -78,7 +80,7 @@ export class Fluxo {
 
     if (naBalanca && !bloqueado) {
       if (this.fase === "concluido") { this.zerar(); this.sit = sit; }
-      if (this.fase === "inicio" || this.fase === "comanda") { this.fase = "pesando"; this.tocar(); }
+      if (this.fase === "inicio" || this.fase === "comanda") { this.fase = "pesando"; this.tocar(); this.adicionado = null; }
       if (this.fase === "pesando" && sit.estado === "estavel") this.registrarPrato();
     }
     if (this.fase === "pesando" && !naBalanca && sit.estado !== "problema") {
@@ -133,6 +135,10 @@ export class Fluxo {
     const ja = this.pedido.bebidas.find((b) => b.codigo === p.codigo);
     if (ja) ja.qtd++;
     else this.pedido.bebidas.push({ codigo: p.codigo, nome: p.nome, preco: p.preco, qtd: 1, lido: c.codigo });
+    // seq nunca volta a zero: o quiosque sabe que é uma bipada NOVA (refaz a animação mesmo com o mesmo produto)
+    this.seqAdicionado = (this.seqAdicionado || 0) + 1;
+    this.adicionado = { seq: this.seqAdicionado, codigo: p.codigo, nome: p.nome, qtd: ja ? ja.qtd : 1, em: this.agora() };
+    this.aviso = null;             // aviso anterior ("Primeiro pese o prato ou bipe a bebida"...) já foi atendido
     this.registrar("bebida", p.codigo);
     if (this.fase === "inicio") this.fase = "comanda";
     return this.estado();
@@ -166,9 +172,14 @@ export class Fluxo {
       comanda: ped.comanda, prato: ped.prato, bebidas: ped.bebidas, total: totalDo(ped),
       pesoKg: s.liquidoKg ?? null, balanca: s.estado,
       restanteS: (this.fase === "retire" || this.fase === "comanda") ? Math.max(0, Math.ceil(this.cfg.inatividadeS - (this.agora() - this.ultimaAtividade) / 1000)) : null,
+      adicionado: null,
     };
     switch (this.fase) {
-      case "inicio": out.frase = "Coloque seu prato na balança"; out.detalhe = "ou bipe sua bebida"; break;
+      case "inicio":
+        out.frase = "Coloque seu prato na balança"; out.detalhe = "ou bipe sua bebida";
+        // prato que já foi registrado continua em cima (ex.: virou pendente, ou o programa reabriu com ele lá)
+        if (s.estado === "travada" && !s.vazia) { out.cor = "aviso"; out.frase = "Retire o prato da balança"; out.detalhe = "Este prato já foi registrado"; }
+        break;
       case "pesando": out.frase = "Aguarde o peso estabilizar"; out.detalhe = "Não toque no prato"; out.progresso = s.progresso || 0; break;
       case "retire":
         out.cor = "ok"; out.frase = "Retire o prato";
@@ -184,6 +195,12 @@ export class Fluxo {
     if (s.estado === "problema" && this.fase !== "concluido") { out.cor = "erro"; out.frase = "Chame um atendente"; out.detalhe = s.problema; }
     else if (s.estado === "tara" && this.fase !== "concluido") { out.cor = "aviso"; out.frase = "Balança fora do zero"; out.detalhe = "Retire tudo da balança e aperte ZERAR"; }
     if (this.aviso) { out.cor = this.aviso.cor; out.frase = this.aviso.texto; out.detalhe = this.aviso.detalhe; }
+    // foto grande do produto bipado: só quando nada mais importante está na tela (aviso, balança com problema,
+    // barra do peso estabilizando, "Registrado!")
+    const a = this.adicionado;
+    if (a && !this.aviso && (this.fase === "comanda" || this.fase === "retire") && s.estado !== "problema" && this.agora() - a.em < this.cfg.adicionadoMs) {
+      out.adicionado = { seq: a.seq, codigo: a.codigo, nome: a.nome, qtd: a.qtd };
+    }
     return out;
   }
 }

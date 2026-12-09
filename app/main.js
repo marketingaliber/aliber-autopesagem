@@ -5,13 +5,13 @@
 //     "digita" aqui; as teclas são lidas pelo processo principal (o cliente não precisa clicar em nada).
 //   - PAINEL: para o atendente (pedidos, pendentes, robô) e para o técnico (configurações, versão, com senha).
 //     Abre pelo ícone perto do relógio ou com Ctrl+Shift+P no quiosque.
-import { app, BrowserWindow, ipcMain, dialog, shell, Menu, Tray, net, screen } from "electron";
+import { app, BrowserWindow, ipcMain, dialog, shell, Menu, Tray, net, screen, globalShortcut } from "electron";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import fs from "node:fs";
 import { spawn } from "node:child_process";
 import { Servico } from "../core/servico.js";
-import { listarPortas, detectar } from "../core/balanca.js";
+import { listarPortas } from "../core/balanca.js";
 import { procurarBancos } from "../core/pdv.js";
 import { entrar as entrarTecnico, conferir as conferirTecnico } from "../core/tecnico.js";
 import { listarVersoes, urlInstalador } from "../core/versoes.js";
@@ -22,6 +22,39 @@ app.setAppUserModelId("br.com.aliber.autopesagem");
 if (!app.requestSingleInstanceLock()) app.quit();
 
 let quiosque = null, painel = null, tray = null, srv = null;
+let painelAtividade = 0;   // último clique/tecla no painel (o robô não usa a tela com alguém mexendo no painel)
+
+/* ---------- MODO TÉCNICO (Ctrl+Shift+M) ----------
+ * Esconde o quiosque para o técnico usar o computador (PDV+, configurações...). Enquanto isso o robô ESPERA
+ * (não mexe na tela) e o quiosque não puxa o foco. Ctrl+Shift+M de novo (ou "Voltar ao quiosque") volta.
+ * Esqueceu ligado: volta sozinho depois de 30 min, para o quiosque não ficar fora do ar. */
+const VOLTA_TECNICO_MS = 30 * 60000;
+const tecnico = {
+  ligado: false, timer: null,
+  ligar() {
+    this.ligado = true;
+    const desde = Date.now();
+    if (srv) srv.modoTecnico = { ligado: true, desde, voltaEm: desde + VOLTA_TECNICO_MS };
+    if (quiosque && !quiosque.isDestroyed()) {
+      quiosque.setIgnoreMouseEvents(false); quiosque.setFocusable(true);
+      quiosque.setAlwaysOnTop(false);
+      // ESCONDE (não minimiza): em tela cheia o Windows às vezes não minimizava e o quiosque continuava na tela
+      // com o modo técnico ligado — o robô parado esperando sem ninguém perceber (teste de 09/12)
+      quiosque.hide();
+    }
+    clearTimeout(this.timer); this.timer = setTimeout(() => this.desligar(), VOLTA_TECNICO_MS);
+    montarMenu();
+  },
+  desligar() {
+    this.ligado = false; clearTimeout(this.timer); this.timer = null;
+    if (srv) srv.modoTecnico = null;
+    abrirQuiosque();
+    montarMenu();
+  },
+  alternar() { if (this.ligado) this.desligar(); else this.ligar(); },
+};
+/** "Abrir quiosque" (bandeja, painel, atalho do programa): sai do modo técnico se estiver nele. */
+function voltarAoQuiosque() { if (tecnico.ligado) tecnico.desligar(); else abrirQuiosque(); }
 
 /* ---------- troca de versão (área do técnico, com senha) ----------
  * Baixa o instalador da versão escolhida (release no GitHub), confere o tamanho e roda em modo silencioso:
@@ -98,18 +131,36 @@ function abrirQuiosque() {
  * É a mesma técnica da faixa "NÃO MEXA NO MOUSE" do Aliber Faturador (WS_EX_TRANSPARENT + exclusão da captura).
  */
 const vidro = {
-  ligado: false,
+  ligado: false, timer: null, painelTinhaFoco: false,
   preparar() {
     if (!quiosque || quiosque.isDestroyed()) return;
     quiosque.setAlwaysOnTop(true, "screen-saver");
     quiosque.setContentProtection(true);          // Windows 10 2004+: fora das capturas de tela (o robô vê o PDV+)
   },
-  painelEscondido: false,
+  /**
+   * A barra de tarefas do Windows também fica "sempre por cima": quando o PDV+ (que não é tela cheia) vai para
+   * frente no lançamento, o Windows mostra a barra POR CIMA do quiosque (teste de 09/12). Recoloca o quiosque
+   * no topo durante o lançamento e logo depois. O cliente só vê o quiosque.
+   */
+  porCima() {
+    if (!quiosque || quiosque.isDestroyed() || tecnico.ligado || !quiosque.isVisible() || quiosque.isMinimized()) return;
+    quiosque.setAlwaysOnTop(true, "screen-saver");
+    const h = hwndDe(quiosque);
+    if (h) srv?.porCimaJanela(h).catch(() => {});
+  },
   ligar() {
     this.ligado = true;
-    // o painel fica por cima de tudo e aparece nas fotos de tela: some enquanto o robô trabalha
-    if (painel && !painel.isDestroyed() && painel.isVisible()) { this.painelEscondido = true; painel.hide(); }
-    if (!quiosque || quiosque.isDestroyed()) return;
+    clearInterval(this.topo); this.topo = setInterval(() => this.porCima(), 400);
+    // segurança: se o lançamento travar, o vidro não pode ficar ligado para sempre (quiosque sem clique/teclado)
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => { if (this.ligado) { console.warn("[vidro] ligado há 90 s: desligando"); this.desligar(); } }, 90000);
+    // o painel fica por cima de tudo: em vez de sumir (atrapalhava quem estava usando), fica fora das fotos
+    // de tela e deixa os cliques atravessarem enquanto o robô trabalha
+    if (painel && !painel.isDestroyed() && painel.isVisible()) {
+      this.painelTinhaFoco = painel.isFocused();
+      painel.setContentProtection(true); painel.setIgnoreMouseEvents(true);
+    } else this.painelTinhaFoco = false;
+    if (!quiosque || quiosque.isDestroyed() || tecnico.ligado || quiosque.isMinimized() || !quiosque.isVisible()) return;   // técnico: quiosque escondido, nada a fazer
     if (srv?.cfg?.robo?.quiosqueDurante === "esconder") {
       // reserva: o quiosque sai da frente por alguns segundos e o PDV+ aparece (sempre funciona)
       this.escondido = true;
@@ -121,36 +172,46 @@ const vidro = {
     quiosque.webContents.send("vidro", true);
   },
   desligar() {
-    this.ligado = false;
-    if (quiosque && !quiosque.isDestroyed() && this.escondido) {
-      this.escondido = false;
-      quiosque.show();
-      if (!process.env.ALIBER_DEV) quiosque.setFullScreen(true);
-      this.preparar();
-      quiosque.focus();
-    } else if (quiosque && !quiosque.isDestroyed()) {
+    this.ligado = false; clearTimeout(this.timer); this.timer = null;
+    clearInterval(this.topo); this.topo = null;
+    this.porCima(); setTimeout(() => this.porCima(), 300); setTimeout(() => this.porCima(), 1200);
+    if (painel && !painel.isDestroyed()) { painel.setIgnoreMouseEvents(false); painel.setContentProtection(false); }
+    if (quiosque && !quiosque.isDestroyed()) {
+      // sempre devolve clique/teclado ao quiosque (nunca fica "vidro" preso)
       quiosque.setIgnoreMouseEvents(false);
       quiosque.setFocusable(true);
-      quiosque.showInactive();
-      quiosque.focus();                            // o leitor (modo teclado) volta a "digitar" no quiosque
       quiosque.webContents.send("vidro", false);
+      if (this.escondido) {
+        this.escondido = false;
+        if (!tecnico.ligado) {
+          quiosque.show();
+          if (!process.env.ALIBER_DEV) quiosque.setFullScreen(true);
+          this.preparar();
+        }
+      } else if (!tecnico.ligado && !quiosque.isMinimized() && quiosque.isVisible()) {
+        quiosque.showInactive();
+      }
     }
-    if (this.painelEscondido && painel && !painel.isDestroyed()) { painel.showInactive(); }
-    this.painelEscondido = false;
+    if (tecnico.ligado) return;                    // modo técnico: não puxa nada para frente
+    if (this.painelTinhaFoco && painel && !painel.isDestroyed() && painel.isVisible()) { painel.focus(); return; }
     // o Windows pode deixar o foco do teclado no PDV+: aí as bipadas iriam para o PDV+. Devolve à força.
+    quiosque?.focus?.();
     setTimeout(() => focarQuiosque(), 150);
   },
 };
 
 const hwndDe = (w) => { try { const b = w.getNativeWindowHandle(); return b.length >= 8 ? b.readBigUInt64LE(0).toString() : String(b.readUInt32LE(0)); } catch { return null; } };
 
+let ultimoFocarAjudante = 0;
 async function focarQuiosque() {
-  if (!quiosque || quiosque.isDestroyed() || !quiosque.isVisible() || quiosque.isMinimized() || vidro.ligado) return;
+  if (tecnico.ligado || !quiosque || quiosque.isDestroyed() || !quiosque.isVisible() || quiosque.isMinimized() || vidro.ligado) return;
   if (painel && !painel.isDestroyed() && painel.isFocused()) return;   // atendente/técnico usando o painel
   if (quiosque.isFocused()) return;
   quiosque.focus();
   await new Promise((r) => setTimeout(r, 120));
-  if (!quiosque.isFocused()) {
+  // o ajudante do robô mexe nas janelas do Windows: no máximo uma vez a cada 10 s (antes era a cada 2 s)
+  if (!quiosque.isFocused() && Date.now() - ultimoFocarAjudante > 10000) {
+    ultimoFocarAjudante = Date.now();
     const h = hwndDe(quiosque);
     if (h) await srv?.focarJanela(h);
   }
@@ -178,7 +239,7 @@ function canal(nome, fn) {
 }
 
 // abrir o atalho com o programa já rodando (ex.: quiosque fechado, programa na bandeja): volta o quiosque
-app.on("second-instance", () => abrirQuiosque());
+app.on("second-instance", () => voltarAoQuiosque());
 
 app.whenReady().then(() => {
   Menu.setApplicationMenu(null);
@@ -195,16 +256,24 @@ app.whenReady().then(() => {
   });
 
   canal("app:info", () => ({ versao: app.getVersion(), instalado: app.isPackaged, plataforma: process.platform }));
-  canal("quiosque:estado", () => ({ ...srv.fluxo.estado(), mostrarValor: srv.cfg.mostrarValor }));
+  canal("quiosque:estado", () => ({ ...srv.estadoQuiosque(), mostrarValor: srv.cfg.mostrarValor }));
   canal("painel:estado", () => srv.painel());
-  canal("painel:abrirQuiosque", () => abrirQuiosque());
+  canal("painel:abrirQuiosque", () => voltarAoQuiosque());
+  canal("quiosque:modoTecnico", () => { tecnico.alternar(); return tecnico.ligado; });
+  ipcMain.on("painel:atividade", () => { painelAtividade = Date.now(); });
+  srv.painelEmUso = () => !!(painel && !painel.isDestroyed() && painel.isVisible() && painel.isFocused() && Date.now() - painelAtividade < 15000);
   canal("quiosque:abrirPainel", () => abrirPainel());
-  canal("quiosque:minimizar", () => { if (quiosque) { quiosque.setFullScreen(false); quiosque.setAlwaysOnTop(false); quiosque.minimize(); } });
+  canal("quiosque:minimizar", () => tecnico.ligar());   // Ctrl+Shift+M lido pela tela (se o atalho global falhar)
   canal("quiosque:codigo", (c) => { srv.codigo(String(c || "").slice(0, 64)); return true; });
   canal("fila:resolver", (id, comanda) => srv.fila.resolverPendente(id, comanda));
   canal("fila:repetir", (id) => srv.fila.repetir(id));
   canal("fila:confirmar", (id) => srv.fila.confirmarManual(id));
   canal("fila:descartar", (id, motivo) => srv.fila.descartar(id, motivo));
+  canal("fila:descartarTodos", (tipo) => {
+    if (tipo === "pendentes") return srv.fila.descartarTodos(["pendente"], "pendências descartadas de uma vez pelo atendente");
+    if (tipo === "problemas") return srv.fila.descartarTodos(["erro", "duvida"], "erros/conferir descartados de uma vez pelo atendente");
+    throw new Error("Tipo inválido.");
+  });
   canal("robo:pausar", () => srv.robo.pausar("Pausado pelo atendente"));
   canal("robo:retomar", () => srv.robo.retomar());
   canal("robo:lancarAgora", (id) => srv.robo.lancarAgora(id));
@@ -237,7 +306,7 @@ app.whenReady().then(() => {
   canal("config:ler", (chave) => { conferirTecnico(chave); return srv.cfg; });
   canal("config:salvar", (chave, c) => { conferirTecnico(chave); return srv.configurar(c); });
   canal("balanca:portas", (chave) => { conferirTecnico(chave); return listarPortas(); });
-  canal("balanca:detectar", (chave, porta) => { conferirTecnico(chave); return detectar(porta); });
+  canal("balanca:detectar", (chave, porta) => { conferirTecnico(chave); return srv.detectarBalanca(porta); });
   canal("balanca:diagnostico", () => srv.balanca.diagnostico());
   canal("pdv:procurar", (chave) => { conferirTecnico(chave); return procurarBancos(); });
   canal("pasta:escolher", async (chave, atual) => {
@@ -258,7 +327,7 @@ app.whenReady().then(() => {
   canal("versoes:estado", () => atualizacao.estado);
 
   // vigia do foco: o quiosque precisa ter o teclado (o leitor de código no modo teclado "digita" nele)
-  setInterval(() => { if (!srv?.robo?.ocupado) focarQuiosque().catch(() => {}); }, 2000);
+  setInterval(() => { vidro.porCima(); if (!srv?.robo?.ocupado) focarQuiosque().catch(() => {}); }, 2000);
 
   // o quiosque abre primeiro: se algo falhar ao ligar balança/leitor/robô, a tela aparece mesmo assim
   abrirQuiosque();
@@ -266,14 +335,31 @@ app.whenReady().then(() => {
 
   tray = new Tray(ICONE);
   tray.setToolTip("Aliber Autopesagem");
+  montarMenu();
+  tray.on("click", () => abrirPainel());
+
+  // Atalhos GLOBAIS: funcionam com qualquer janela na frente (antes só com o quiosque em foco, e no modo
+  // vidro / com o foco no PDV+ eles não chegavam). Se outro programa já usa o atalho, fica o da tela.
+  const atalhos = { "CommandOrControl+Shift+P": () => abrirPainel(), "CommandOrControl+Shift+M": () => tecnico.alternar() };
+  for (const [tecla, fn] of Object.entries(atalhos)) {
+    try { if (!globalShortcut.register(tecla, fn)) console.warn("[atalho] outro programa já usa", tecla); } catch (e) { console.warn("[atalho]", tecla, e); }
+  }
+});
+
+function montarMenu() {
+  if (!tray) return;
   tray.setContextMenu(Menu.buildFromTemplate([
-    { label: "Abrir painel", click: () => abrirPainel() },
-    { label: "Abrir quiosque", click: () => abrirQuiosque() },
+    { label: "Abrir painel (Ctrl+Shift+P)", click: () => abrirPainel() },
+    tecnico.ligado
+      ? { label: "Voltar ao quiosque (Ctrl+Shift+M)", click: () => tecnico.desligar() }
+      : { label: "Modo técnico: esconder o quiosque (Ctrl+Shift+M)", click: () => tecnico.ligar() },
+    { label: "Abrir quiosque", click: () => voltarAoQuiosque() },
     { type: "separator" },
     { label: "Sair", click: () => app.quit() },
   ]));
-  tray.on("click", () => abrirPainel());
-});
+}
+
+app.on("will-quit", () => { try { globalShortcut.unregisterAll(); } catch {} });
 
 app.on("before-quit", () => { try { srv?.parar(); } catch {} });
 app.on("window-all-closed", (e) => { /* continua na bandeja: o robô e a fila seguem trabalhando */ });
