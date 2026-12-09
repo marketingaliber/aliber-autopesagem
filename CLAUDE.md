@@ -42,9 +42,20 @@ não programa: explique em português simples, com passo a passo, e entregue sem
   painel (bandeja / Ctrl+Shift+P, abre ACIMA do quiosque); Ctrl+Shift+M minimiza o quiosque (técnico); `panel/painel.*` pedidos, pendentes,
   histórico, teste (simula código e peso), técnico (senha: configurações e versão).
 
-## Robô na tela do PDV+ (a fazer)
-- Base: Aliber Faturador (OCR do Windows + localizar texto tolerante + conferir antes de agir + conferir no banco).
-- Testar primeiro UI Automation na tela Comandas (Flutter pode ou não expor os controles).
+## Robô na tela do PDV+ (0.2.0: `core/telapdv.js` + `core/ps/robo.ps1`)
+- Receita vista no PDV+ 20.4.0 (09/12/2026, computador do dono): Comandas > [Identificador]+Enter abre
+  ("Comanda não encontrada" se não existe) > categoria "Todos" (a busca só procura na categoria marcada) > lupa >
+  produto + Enter (UN entra direto e a busca fecha; KG abre teclado "Quantidade": apagar + teclas dos gramas
+  "452" = 0,452 + Enter; a busca continua aberta) > CTRL+S salva e volta para a lista SEM aviso. Sair sem salvar:
+  seta voltar > "Descartar e sair". Comanda aberta mostra "Aberta" e os itens salvos em cinza.
+- Código de 13 dígitos começando com 2 = etiqueta de balança no PDV+ ("Balança etiquetadora não habilitada"): o
+  robô busca pelo NOME nesse caso (`termoBusca`). ALMOÇO do dono tem 2000000000017.
+- No diálogo de quantidade, dígitos precisam ser teclas virtuais (VK), não unicode; texto da busca vai em unicode.
+- `robo.ps1`: PowerShell 5.1 servidor JSON por linha (janela, frente, ocr, clicar, teclas, texto), DPI-aware,
+  OCR do Windows (Windows.Media.Ocr) com foto 2x; posições relativas ao título "Comanda N" (seta = título.x-45,
+  lupa = seta.x, título.cy+47, escala do DPI). Antes do CTRL+S qualquer surpresa = descarta e nadaLancado.
+- `testes/pdvfalso.js` imita a tela (posições reais) para testar a receita no Linux.
+- Comanda 1 do PC do dono ficou com itens de teste (ALMOÇO 0,452 + FANTA 2L): o dono cancela.
 - UMA TELA SÓ, sem hardware (pedido do dono): MODO VIDRO (app/main.js `vidro`). Quiosque sempre por cima,
   em tela cheia, `setContentProtection` (fora das capturas: o OCR enxerga o PDV+ por baixo). Durante o
   lançamento (`executor.usaTela`): `setIgnoreMouseEvents(true)` + `setFocusable(false)` (mouse/teclado do robô

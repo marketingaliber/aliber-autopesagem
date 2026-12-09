@@ -16,11 +16,12 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font-family:
 .topo{display:flex;justify-content:space-between;align-items:center;font-size:clamp(15px,2.2vh,24px);color:var(--mut)}
 .marca{font-weight:800;font-size:1.2em}.marca .a{color:var(--vermelho)}.marca .b{color:var(--azul)}
 .tempo{font-variant-numeric:tabular-nums;opacity:0;transition:opacity .3s}.tempo.on{opacity:1}
-.palco{display:grid;grid-template-columns:1fr auto;gap:4vw;align-items:center;min-height:0}
+.palco{display:grid;grid-template-columns:1fr auto;gap:3vw;align-items:center;min-height:0}
 .centro{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:3vh;min-width:0}
 .frase{font-size:min(8.5vw,13vh);font-weight:800;line-height:1.04;letter-spacing:-.02em;max-width:100%;transition:color .3s}
 .frase.ok{color:var(--ok)}.frase.aviso{color:var(--aviso)}.frase.erro{color:var(--erro)}
-.detalhe{font-size:clamp(18px,3.6vh,38px);color:var(--mut);font-weight:600;max-width:70vw;min-height:1.3em}
+/* texto de apoio ("ou bipe sua bebida"...): 75% do tamanho da frase principal, pedido do dono */
+.detalhe{font-size:min(6.4vw,9.75vh);line-height:1.1;color:var(--mut);font-weight:700;max-width:100%;min-height:1.1em}
 .barra{width:min(55vw,700px);height:clamp(10px,1.6vh,16px);border-radius:99px;background:#16233a;overflow:hidden;visibility:hidden}
 .barra.on{visibility:visible}
 .barra div{height:100%;width:0;background:var(--azul);border-radius:99px;transition:width .3s linear}

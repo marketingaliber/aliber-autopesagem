@@ -135,13 +135,4 @@ export function executorSimulado({ esperaMs = 1200 } = {}) {
   return { nome: "simulacao", async lancar() { await new Promise((r) => setTimeout(r, esperaMs)); } };
 }
 
-/** Robô na tela do PDV+: a receita da tela "Comandas" entra depois da análise no computador do cliente. */
-export function executorPdv() {
-  return {
-    nome: "pdv",
-    usaTela: true,
-    async lancar() {
-      throw new ErroRobo("O robô da tela Comandas do PDV+ ainda não foi configurado nesta versão. Use o modo simulação.", { nadaLancado: true, pausar: true });
-    },
-  };
-}
+// O robô de verdade na tela do PDV+ está em core/telapdv.js (executorTelaPdv).

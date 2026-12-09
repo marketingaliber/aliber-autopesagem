@@ -10,6 +10,8 @@ import { Fila } from "../core/fila.js";
 import { Robo, ErroRobo, confere, esperado, conferenciaPdv } from "../core/robo.js";
 import { MontadorTeclado, separarCodigos } from "../core/leitor.js";
 import { lerCatalogo, itensDaComanda } from "../core/pdv.js";
+import { executorTelaPdv, reconhecer, termoBusca, passosDoPedido } from "../core/telapdv.js";
+import { PdvFalso } from "./pdvfalso.js";
 
 let falhas = 0, ok = 0;
 const testes = [];
@@ -285,6 +287,75 @@ teste("Robô: comanda em fechamento no caixa = espera (nada lançado)", async ()
   const conf = conferenciaPdv(() => "x", { ler: async () => ({ aberta: true, emFechamento: true, itens: [] }) });
   const { f, id } = await rodarRobo({ async lancar() { lancou = true; } }, conf);
   assert.equal(f.get(id).status, "erro"); assert.equal(lancou, false); assert.equal(f.get(id).nadaLancado, true);
+});
+
+/* ---------------- robô na tela do PDV+ (com o PDV+ de mentira) ---------------- */
+const PRODUTOS = [
+  { nome: "ALMOÇO", barras: "2000000000017", kg: true, categoria: "Geral" },
+  { nome: "FANTA 2L - R$17", barras: "7894900031201", categoria: "Bebidas" },
+  { nome: "COCA-COLA 1L - R$13", barras: "7894900011517", categoria: "Bebidas" },
+];
+const pedidoPdv = (extra = {}) => ({ comanda: 5, prato: { codigo: "2000000000017", nome: "ALMOÇO", liquidoKg: 0.452 }, bebidas: [{ codigo: "120", lido: "7894900031201", nome: "FANTA 2L - R$17", qtd: 2 }], ...extra });
+async function comTempoReal(fn) { Date.now = DateNowReal; try { return await fn(); } finally { Date.now = () => agora; } }
+
+teste("Tela PDV+: termo de busca (código de barras, etiqueta de balança vira nome)", () => {
+  assert.equal(termoBusca("7894900031201", "FANTA"), "7894900031201");
+  assert.equal(termoBusca("2000000000017", "ALMOÇO"), "ALMOÇO");
+  assert.equal(termoBusca("37", "ALMOÇO"), "ALMOÇO");
+  const ps = passosDoPedido(pedidoPdv());
+  assert.equal(ps.length, 3); assert.equal(ps[0].gramas, "452"); assert.equal(ps[0].mostra, "0,452");
+});
+
+teste("Tela PDV+: reconhece lista, comanda, quantidade e avisos", () => {
+  const pdv = new PdvFalso({ produtos: PRODUTOS });
+  const t = () => reconhecer({ janela: { y: 41, escala: 1 }, linhas: pdv.ocr() });
+  assert.equal(t().tela, "lista");
+  pdv.tela = "comanda"; pdv.numero = 12; assert.deepEqual([t().tela, t().numero], ["comanda", 12]);
+  pdv.tela = "quantidade"; assert.equal(t().tela, "quantidade");
+  pdv.tela = "comanda"; pdv.aviso("Comanda não encontrada."); assert.equal(t().aviso, "comanda-nao-encontrada");
+  pdv.tela = "inicio"; assert.equal(t().tela, "inicio");
+});
+
+teste("Robô PDV+: prato (kg) + 2 bebidas, começando na tela inicial, salva na comanda certa", async () => {
+  const pdv = new PdvFalso({ produtos: PRODUTOS, tela: "inicio" });
+  pdv.categoria = "Bebidas";   // categoria errada marcada: o robô tem que voltar para "Todos"
+  const ex = executorTelaPdv({ ajudante: pdv.ajudante(), fator: 0.01 });
+  await comTempoReal(() => ex.lancar(pedidoPdv()));
+  assert.deepEqual(pdv.salvos[5], [{ nome: "ALMOÇO", qtd: 0.452 }, { nome: "FANTA 2L - R$17", qtd: 1 }, { nome: "FANTA 2L - R$17", qtd: 1 }]);
+  assert.equal(pdv.tela, "lista");
+  assert.ok(pdv.log.includes("texto ALMOÇO"), "ALMOÇO tem código de etiqueta de balança: busca pelo nome");
+});
+
+teste("Robô PDV+: comanda que não existe no PDV+ = nada lançado, volta para a lista", async () => {
+  const pdv = new PdvFalso({ produtos: PRODUTOS });
+  const ex = executorTelaPdv({ ajudante: pdv.ajudante(), fator: 0.01 });
+  const e = await comTempoReal(() => ex.lancar(pedidoPdv({ comanda: 77 })).then(() => null, (x) => x));
+  assert.ok(e instanceof ErroRobo); assert.equal(e.nadaLancado, true);
+  assert.equal(pdv.tela, "lista"); assert.deepEqual(pdv.salvos, {});
+});
+
+teste("Robô PDV+: produto que o PDV+ não acha = descarta a comanda sem salvar", async () => {
+  const pdv = new PdvFalso({ produtos: PRODUTOS });
+  const ex = executorTelaPdv({ ajudante: pdv.ajudante(), fator: 0.01 });
+  const ped = pedidoPdv({ bebidas: [{ codigo: "9", lido: "7890000000000", nome: "SUCO", qtd: 1 }] });
+  const e = await comTempoReal(() => ex.lancar(ped).then(() => null, (x) => x));
+  assert.ok(e instanceof ErroRobo); assert.equal(e.nadaLancado, true); assert.match(e.message, /não encontrou/);
+  assert.equal(pdv.tela, "lista"); assert.deepEqual(pdv.salvos, {});
+});
+
+teste("Robô PDV+: PDV+ parado dentro de outra comanda = não mexe e avisa", async () => {
+  const pdv = new PdvFalso({ produtos: PRODUTOS, tela: "comanda" }); pdv.numero = 3; pdv.itens = [{ nome: "X", qtd: 1 }];
+  const ex = executorTelaPdv({ ajudante: pdv.ajudante(), fator: 0.01 });
+  const e = await comTempoReal(() => ex.lancar(pedidoPdv()).then(() => null, (x) => x));
+  assert.ok(e instanceof ErroRobo); assert.equal(e.nadaLancado, true); assert.equal(e.pausar, true);
+  assert.equal(pdv.itens.length, 1); assert.equal(pdv.tela, "comanda");
+});
+
+teste("Robô PDV+: PDV+ fechado = para e avisa", async () => {
+  const pdv = new PdvFalso({ aberto: false });
+  const ex = executorTelaPdv({ ajudante: pdv.ajudante(), fator: 0.01 });
+  const e = await comTempoReal(() => ex.lancar(pedidoPdv()).then(() => null, (x) => x));
+  assert.ok(e instanceof ErroRobo); assert.match(e.message, /não está aberto/); assert.equal(e.pausar, true);
 });
 
 /* ---------------- banco real (só se o backup estiver na máquina) ---------------- */

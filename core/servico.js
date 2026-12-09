@@ -6,7 +6,8 @@ import { Balanca } from "./balanca.js";
 import { Prato } from "./prato.js";
 import { Fluxo, classificar } from "./fluxo.js";
 import { Fila } from "./fila.js";
-import { Robo, executorSimulado, executorPdv, conferenciaPdv, conferenciaSimulada } from "./robo.js";
+import { Robo, executorSimulado, conferenciaPdv, conferenciaSimulada } from "./robo.js";
+import { executorTelaPdv, AjudanteTela } from "./telapdv.js";
 import { LeitorSerial } from "./leitor.js";
 import { lerCatalogo } from "./pdv.js";
 
@@ -42,7 +43,11 @@ export class Servico extends EventEmitter {
 
   montarRobo() {
     if (this.executorFixo) return { executor: this.executorFixo, conferencia: this.conferenciaFixa || conferenciaSimulada };
-    if (this.cfg.robo.modo === "pdv") return { executor: executorPdv(), conferencia: conferenciaPdv(() => this.cfg.pastaPdv) };
+    if (this.cfg.robo.modo === "pdv") {
+      this.ajudante?.parar();
+      this.ajudante = new AjudanteTela({ processos: this.cfg.robo.processos || "pdv_mais" });
+      return { executor: executorTelaPdv({ ajudante: this.ajudante, registrar: (ev, d) => dados.registrar(ev, d) }), conferencia: conferenciaPdv(() => this.cfg.pastaPdv) };
+    }
     return { executor: executorSimulado(), conferencia: conferenciaSimulada };
   }
 
@@ -72,7 +77,7 @@ export class Servico extends EventEmitter {
 
   parar() {
     clearInterval(this.timer); clearInterval(this.timerCat);
-    this.balanca.parar(); this.leitor.parar(); this.robo.parar();
+    this.balanca.parar(); this.leitor.parar(); this.robo.parar(); this.ajudante?.parar();
   }
 
   tick() {
