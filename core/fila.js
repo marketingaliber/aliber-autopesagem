@@ -80,7 +80,7 @@ export class Fila {
   repetir(id) {
     const i = this.get(id);
     if (!i || !["erro", "duvida"].includes(i.status)) throw new Error("Esse pedido não pode ser repetido.");
-    return this.marcar(id, "aguardando", { erro: null });
+    return this.marcar(id, "aguardando", { erro: null, ultimoErro: i.erro, tentativas: 0 });
   }
 
   /** Atendente conferiu no PDV+ e o item já estava lá. */

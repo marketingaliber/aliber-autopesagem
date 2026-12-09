@@ -12,6 +12,7 @@ import { MontadorTeclado, separarCodigos } from "../core/leitor.js";
 import { lerCatalogo, itensDaComanda } from "../core/pdv.js";
 import { executorTelaPdv, reconhecer, termoBusca, passosDoPedido } from "../core/telapdv.js";
 import { PdvFalso } from "./pdvfalso.js";
+import { gerarRelatorio } from "../core/relatorio.js";
 
 let falhas = 0, ok = 0;
 const testes = [];
@@ -356,6 +357,21 @@ teste("Robô PDV+: PDV+ fechado = para e avisa", async () => {
   const ex = executorTelaPdv({ ajudante: pdv.ajudante(), fator: 0.01 });
   const e = await comTempoReal(() => ex.lancar(pedidoPdv()).then(() => null, (x) => x));
   assert.ok(e instanceof ErroRobo); assert.match(e.message, /não está aberto/); assert.equal(e.pausar, true);
+});
+
+teste("Relatório para o suporte: resumo com erro, passo a passo e fotos", async () => {
+  const p = pasta();
+  const f = new Fila(p);
+  const id = f.adicionar({ ...pedidoPdv() });
+  f.marcar(id, "erro", { erro: "O PDV+ não encontrou o produto", tentativas: 2, diagnostico: { trilha: [{ em: "10:00:00.000", passo: "leu", tela: "comanda 5" }], foto: path.join(p, "diagnostico", "x.png") } });
+  fs.mkdirSync(path.join(p, "diagnostico")); fs.writeFileSync(path.join(p, "diagnostico", "x.png"), "png");
+  fs.writeFileSync(path.join(p, "registro-2026-12.log"), "{}\n");
+  const cfg = { pastaPdv: "C:\\PDV+", produtoKg: "2000000000017", robo: { modo: "pdv" }, balanca: { origem: "serial", porta: "COM3", baud: 9600 }, leitor: { modo: "teclado" }, fluxo: { inatividadeS: 20, comandaMaxDigitos: 4 } };
+  const painel = { quiosque: { frase: "x" }, balanca: { estado: "ok" }, robo: { ultimoErro: "e" }, catalogo: null, contagem: { erro: 1 }, produtoKg: null };
+  const dir = gerarRelatorio({ pastaDados: p, destino: pasta(), versao: "0.2.3", cfg, painel, fila: f });
+  const txt = fs.readFileSync(path.join(dir, "relatorio.txt"), "utf8");
+  assert.match(txt, /não encontrou o produto/); assert.match(txt, /passo a passo/); assert.match(txt, /diagnostico\/x\.png/);
+  assert.ok(fs.existsSync(path.join(dir, "diagnostico", "x.png"))); assert.ok(fs.existsSync(path.join(dir, "registro-2026-12.log")));
 });
 
 /* ---------------- banco real (só se o backup estiver na máquina) ---------------- */

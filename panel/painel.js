@@ -28,6 +28,7 @@ async function agir(fn) { try { await fn(); } catch (e) { alert(e.message); } at
 function desenhar(s) {
   // faixas de alerta
   const f = [];
+  if ((c0 => (c0.erro || 0) + (c0.duvida || 0))(s.contagem) || s.robo.ultimoErro) f.push(`<div class="faixa aviso">O robô teve erros. <button class="b" data-a="relatorio">Gerar relatório para o suporte</button></div>`);
   if (s.robo.pausado) f.push(`<div class="faixa erro">Robô parado: ${esc(s.robo.pausado)} <button class="b" data-a="retomar">Liberar robô</button></div>`);
   if (s.erroCatalogo) f.push(`<div class="faixa erro">${esc(s.erroCatalogo)}</div>`);
   if (!s.produtoKg) f.push(`<div class="faixa aviso">O produto do self-service não está configurado (Técnico) ou não foi encontrado no PDV+. O quiosque não pesa sem ele.</div>`);
@@ -41,7 +42,7 @@ function desenhar(s) {
   $("#cartoes").innerHTML = [
     ["Quiosque", esc(s.quiosque.frase)],
     ["Balança", `<span class="${["erro", "sem-resposta", "desconectada"].includes(b.estado) ? "erro" : "ok"}">${esc(balTxt)}</span>`],
-    ["Robô", s.robo.pausado ? `<span class="erro">parado</span>` : s.robo.ocupado ? "lançando…" : `<span class="ok">pronto</span> <small>(${esc(s.robo.modo)})</small>`],
+    ["Robô", s.robo.pausado ? `<span class="erro">parado</span>` : s.robo.ocupado ? "lançando…" : s.robo.esperandoQuiosque ? `<span class="aviso">esperando o quiosque ficar livre</span>` : `<span class="ok">pronto</span> <small>(${esc(s.robo.modo)})</small>`],
     ["Na fila", `${(c.aguardando || 0) + (c.lancando || 0)}`],
     ["Para conferir", `<span class="${(c.erro || 0) + (c.duvida || 0) ? "erro" : ""}">${(c.erro || 0) + (c.duvida || 0)}</span>`],
     ["Self-service", s.produtoKg ? `${esc(s.produtoKg.nome)} · ${brl(s.produtoKg.preco)}/kg` : `<span class="erro">não configurado</span>`],
@@ -56,7 +57,7 @@ function desenhar(s) {
   const fila = s.fila.filter((i) => i.status !== "pendente");
   $("#fila").innerHTML = fila.length ? `<table><tr><th>Quando</th><th>Comanda</th><th>Itens</th><th>Situação</th><th></th></tr>${fila.map((i) => `
     <tr><td>${hora(i.criadoEm)}</td><td><b>${esc(i.comanda)}</b></td><td>${itensTxt(i)}</td>
-    <td><span class="tag ${i.status}">${NOMES[i.status] || i.status}</span>${i.erro ? `<br><small>${esc(i.erro)}</small>` : ""}</td>
+    <td><span class="tag ${i.status}">${NOMES[i.status] || i.status}</span>${i.tentativas ? ` <small>tentativa ${i.tentativas}</small>` : ""}${i.erro || i.ultimoErro ? `<br><small class="${i.erro ? "" : "aviso"}">${i.erro ? "" : "Último erro: "}${esc(i.erro || i.ultimoErro)}</small>` : ""}</td>
     <td>${["erro", "duvida"].includes(i.status) ? `<button class="b" data-a="repetir" data-id="${i.id}">Lançar de novo</button> <button class="b" data-a="confirmar" data-id="${i.id}">Já está no PDV+</button> <button class="b per" data-a="descartar" data-id="${i.id}">Descartar</button>` : ""}</td></tr>`).join("")}</table>` : `<div class="vazio">Fila vazia.</div>`;
 
   $("#historico").innerHTML = s.historico.length ? `<table><tr><th>Quando</th><th>Comanda</th><th>Itens</th><th>Situação</th></tr>${s.historico.map((i) => `
@@ -69,6 +70,7 @@ document.addEventListener("click", (e) => {
   const id = b.dataset.id;
   const a = b.dataset.a;
   if (a === "retomar") agir(() => A.retomarRobo());
+  if (a === "relatorio") gerarRelatorio();
   if (a === "resolver") agir(() => A.resolver(id, document.querySelector(`[data-cmd="${id}"]`).value));
   if (a === "repetir" && confirm("Confira no PDV+ se os itens NÃO estão na comanda. Lançar de novo?")) agir(() => A.repetir(id));
   if (a === "confirmar") agir(() => A.confirmar(id));
@@ -87,6 +89,29 @@ $("#t-pesar").addEventListener("click", () => agir(() => A.testePeso(parseFloat(
 $("#t-tirar").addEventListener("click", () => agir(() => A.testePeso(0)));
 $("#t-liberar").addEventListener("click", () => agir(() => A.liberarBalanca()));
 $("#t-diag").addEventListener("click", async () => { const d = await A.diagnosticoBalanca(); saida(JSON.stringify(d, null, 2)); });
+
+async function gerarRelatorio() {
+  const m = $("#t-rel-msg");
+  m.textContent = "Gerando…";
+  try { const arq = await A.gerarRelatorio(); m.textContent = "Salvo na Área de Trabalho: " + arq.split(/[\\/]/).pop(); alert("Relatório salvo na Área de Trabalho:\n" + arq + "\n\nMande esse arquivo para o suporte."); }
+  catch (e) { m.textContent = e.message; alert(e.message); }
+}
+$("#t-relatorio").addEventListener("click", gerarRelatorio);
+
+$("#t-robo").addEventListener("click", async () => {
+  const box = $("#t-robo-res");
+  box.classList.remove("oculto");
+  box.innerHTML = "Olhando o PDV+… (o painel some por alguns segundos)";
+  try {
+    const r = await A.diagnosticarRobo();
+    if (!r.ok) { box.innerHTML = `<div class="faixa erro">${esc(r.erro)}</div>`; return; }
+    const NOMES_TELA = { lista: "Comandas (pronto para lançar)", comanda: "dentro de uma comanda", inicio: "tela inicial", quantidade: "teclado de quantidade", aviso: "aviso na tela", descartar: "pergunta de descartar", desconhecida: "tela que o robô não reconhece" };
+    const ok = r.tela.tela === "lista" || r.tela.tela === "inicio";
+    box.innerHTML = `<div class="faixa ${ok ? "" : "erro"}" style="background:${ok ? "#e3f6ee" : ""}">O robô vê: <b>${esc(NOMES_TELA[r.tela.tela] || r.tela.tela)}${r.tela.numero ? " " + r.tela.numero : ""}</b>. PDV+ na frente: ${r.naFrente ? "sim" : "<b>não</b>"}. Janela ${r.janela.w}×${r.janela.h}, escala ${r.janela.escala}.</div>
+      ${r.fotoDados ? `<img src="${r.fotoDados}" style="max-width:100%;border:1px solid var(--linha);border-radius:10px">` : ""}
+      <pre>${esc(r.textos.join("\n"))}</pre>`;
+  } catch (e) { box.innerHTML = `<div class="faixa erro">${esc(e.message)}</div>`; }
+});
 
 /* ---------- técnico ---------- */
 const CAMPOS = [

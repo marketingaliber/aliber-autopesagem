@@ -10,6 +10,8 @@ import { Robo, executorSimulado, conferenciaPdv, conferenciaSimulada } from "./r
 import { executorTelaPdv, AjudanteTela } from "./telapdv.js";
 import { LeitorSerial } from "./leitor.js";
 import { lerCatalogo } from "./pdv.js";
+import { gerarRelatorio } from "./relatorio.js";
+import path from "node:path";
 
 const ATUALIZAR_CATALOGO_MS = 2 * 60000;
 
@@ -17,6 +19,8 @@ export class Servico extends EventEmitter {
   constructor({ pasta, lerCat = lerCatalogo, executor = null, conferencia = null, vidro = null } = {}) {
     super();
     dados.iniciar(pasta);
+    this.pasta = pasta;
+    this.vidro = vidro;
     this.cfg = dados.config();
     this.lerCat = lerCat;
     this.cat = null; this.erroCatalogo = null; this.lendoCatalogo = null;
@@ -46,7 +50,7 @@ export class Servico extends EventEmitter {
     if (this.cfg.robo.modo === "pdv") {
       this.ajudante?.parar();
       this.ajudante = new AjudanteTela({ processos: this.cfg.robo.processos || "pdv_mais" });
-      return { executor: executorTelaPdv({ ajudante: this.ajudante, registrar: (ev, d) => dados.registrar(ev, d) }), conferencia: conferenciaPdv(() => this.cfg.pastaPdv) };
+      return { executor: executorTelaPdv({ ajudante: this.ajudante, registrar: (ev, d) => dados.registrar(ev, d), pastaDiag: path.join(this.pasta, "diagnostico") }), conferencia: conferenciaPdv(() => this.cfg.pastaPdv) };
     }
     return { executor: executorSimulado(), conferencia: conferenciaSimulada };
   }
@@ -120,6 +124,25 @@ export class Servico extends EventEmitter {
     if (antiga.robo.modo !== this.cfg.robo.modo) this.robo.trocar(this.montarRobo());
     if (antiga.pastaPdv !== this.cfg.pastaPdv) this.atualizarCatalogo().catch(() => {});
     return this.cfg;
+  }
+
+  /** Diagnóstico do robô: mostra o que ele enxerga no PDV+ agora, sem clicar nem digitar. */
+  async diagnosticarRobo() {
+    if (this.robo.ocupado) throw new Error("O robô está lançando agora. Tente daqui a pouco.");
+    const ex = this.cfg.robo.modo === "pdv" ? this.robo.executor : this.montarRoboPdvSoParaOlhar();
+    this.vidro?.ligar();
+    try { return await ex.diagnosticar(); }
+    finally { this.vidro?.desligar(); if (ex !== this.robo.executor) ex.parar?.(); }
+  }
+
+  montarRoboPdvSoParaOlhar() {
+    const aj = new AjudanteTela({ processos: this.cfg.robo.processos || "pdv_mais" });
+    return executorTelaPdv({ ajudante: aj, pastaDiag: path.join(this.pasta, "diagnostico") });
+  }
+
+  /** Pasta com relatório, fila, registros e fotos (o app compacta em .zip). */
+  relatorio(destino, versao) {
+    return gerarRelatorio({ pastaDados: this.pasta, destino, versao, cfg: this.cfg, painel: this.painel(), fila: this.fila });
   }
 
   /** Painel do atendente / técnico. */

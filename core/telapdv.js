@@ -12,6 +12,8 @@
 // Tudo é conferido lendo a tela (OCR do Windows) antes de cada passo. Qualquer surpresa ANTES do CTRL+S:
 // descarta e devolve "nada lançado" (seguro repetir). Depois do CTRL+S quem decide é a conferência no banco.
 import { spawn } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
 import { caminhoScript } from "./balanca.js";
 import { ErroRobo } from "./robo.js";
 
@@ -138,15 +140,35 @@ export function passosDoPedido(pedido) {
 }
 
 /* ---------------- a receita ---------------- */
-export function executorTelaPdv({ ajudante = new AjudanteTela(), registrar = () => {}, fator = 1 } = {}) {
+export function executorTelaPdv({ ajudante = new AjudanteTela(), registrar = () => {}, fator = 1, pastaDiag = null } = {}) {
   const aj = ajudante;
   const pausa = (ms) => espera(ms * fator);   // fator < 1 só nos testes
+  // TRILHA: passo a passo do lançamento atual (o que o robô fez e o que viu), para o relatório do suporte
+  let trilha = [];
+  let fotografou = false;
+  const anotar = (passo, extra = {}) => { trilha.push({ em: new Date().toISOString().slice(11, 23), passo, ...extra }); if (trilha.length > 200) trilha.shift(); };
   const ler = async () => {
     const r = await aj.cmd({ cmd: "ocr" });
-    if (!r.ok) throw new Error(r.erro);
+    if (!r.ok) { anotar("ocr-falhou", { erro: r.erro }); throw new Error(r.erro); }
     r.tela = reconhecer(r);
+    anotar("leu", { tela: r.tela.tela + (r.tela.numero ? " " + r.tela.numero : "") + (r.tela.aviso ? " " + r.tela.aviso : ""), textos: (r.linhas || []).slice(0, 14).map((l) => l.t).join(" | ").slice(0, 400) });
     return r;
   };
+  /** Foto da tela do PDV+ (o quiosque não aparece nas fotos) para o relatório. */
+  async function fotografar(motivo) {
+    if (!pastaDiag || fotografou) return null;
+    fotografou = true;
+    try {
+      fs.mkdirSync(pastaDiag, { recursive: true });
+      // guarda só as 40 fotos mais recentes
+      const antigas = fs.readdirSync(pastaDiag).filter((f) => f.endsWith(".png")).sort();
+      for (const f of antigas.slice(0, Math.max(0, antigas.length - 39))) fs.rmSync(path.join(pastaDiag, f), { force: true });
+      const arq = path.join(pastaDiag, `${new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)}-${motivo}.png`);
+      const r = await aj.cmd({ cmd: "foto", caminho: arq });
+      anotar("foto", { arquivo: path.basename(arq), ok: r.ok, erro: r.erro });
+      return r.ok ? arq : null;
+    } catch (e) { anotar("foto-falhou", { erro: e.message }); return null; }
+  }
   const esperarTela = async (pred, ms = 6000) => {
     const fim = Date.now() + ms * Math.max(fator, 0.05);
     let t = null;
@@ -157,9 +179,9 @@ export function executorTelaPdv({ ajudante = new AjudanteTela(), registrar = () 
     }
     return null;
   };
-  const clicar = async (x, y) => { const r = await aj.cmd({ cmd: "clicar", x: Math.round(x), y: Math.round(y) }); if (!r.ok) throw new Error(r.erro); };
-  const teclas = async (...lista) => { const r = await aj.cmd({ cmd: "teclas", lista }); if (!r.ok) throw new Error(r.erro); };
-  const texto = async (t) => { const r = await aj.cmd({ cmd: "texto", t }); if (!r.ok) throw new Error(r.erro); };
+  const clicar = async (x, y) => { anotar("clicar", { x: Math.round(x), y: Math.round(y) }); const r = await aj.cmd({ cmd: "clicar", x: Math.round(x), y: Math.round(y) }); if (!r.ok) throw new Error(r.erro); };
+  const teclas = async (...lista) => { anotar("teclas", { lista: lista.join(" ") }); const r = await aj.cmd({ cmd: "teclas", lista }); if (!r.ok) throw new Error(r.erro); };
+  const texto = async (t) => { anotar("texto", { t }); const r = await aj.cmd({ cmd: "texto", t }); if (!r.ok) throw new Error(r.erro); };
 
   /** Sai da comanda sem salvar. true = voltou para a lista de Comandas. */
   async function descartar() {
@@ -184,6 +206,8 @@ export function executorTelaPdv({ ajudante = new AjudanteTela(), registrar = () 
   }
 
   async function falharAntesDeSalvar(msg) {
+    anotar("falhou", { msg });
+    await fotografar("falha");
     const limpo = await descartar();
     if (limpo) throw new ErroRobo(msg + " Nada foi lançado.", { nadaLancado: true });
     throw new ErroRobo(msg + " Não consegui sair da comanda sem salvar: confira o PDV+.", { nadaLancado: false, pausar: true });
@@ -243,6 +267,28 @@ export function executorTelaPdv({ ajudante = new AjudanteTela(), registrar = () 
     nome: "pdv",
     usaTela: true,
     async lancar(pedido) {
+      trilha = []; fotografou = false;
+      anotar("inicio", { comanda: pedido.comanda, itens: passosDoPedido(pedido).map((p) => p.termo + (p.kg != null ? " " + p.mostra + "kg" : "")).join(", ") });
+      try { await this._lancar(pedido); anotar("fim-ok"); }
+      catch (e) {
+        anotar("erro", { msg: e.message });
+        const foto = await fotografar("erro");
+        e.trilha = trilha.slice(); e.foto = e.foto || foto;
+        throw e;
+      }
+    },
+    /** Só olha: traz o PDV+ para frente, lê a tela e tira uma foto. Não clica nem digita. */
+    async diagnosticar() {
+      trilha = []; fotografou = false;
+      const j = await aj.cmd({ cmd: "janela" });
+      if (!j.ok) return { ok: false, erro: j.erro || "O PDV+ não está aberto.", trilha };
+      const f = await aj.cmd({ cmd: "frente" });
+      await pausa(400);
+      const t = await ler();
+      const foto = await fotografar("diagnostico");
+      return { ok: true, janela: j, naFrente: !!f.ok, tela: t.tela, textos: (t.linhas || []).map((l) => l.t), foto, trilha };
+    },
+    async _lancar(pedido) {
       const numero = Number(pedido.comanda);
       const passos = passosDoPedido(pedido);
       if (!numero || !passos.length) throw new ErroRobo("Pedido sem comanda ou sem itens.", { nadaLancado: true });

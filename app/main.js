@@ -180,6 +180,25 @@ app.whenReady().then(() => {
   canal("robo:pausar", () => srv.robo.pausar("Pausado pelo atendente"));
   canal("robo:retomar", () => srv.robo.retomar());
   canal("balanca:liberar", () => srv.prato.liberar());
+  canal("robo:diagnosticar", async () => {
+    const r = await srv.diagnosticarRobo();
+    if (r.foto) { try { r.fotoDados = "data:image/png;base64," + fs.readFileSync(r.foto).toString("base64"); } catch {} }
+    return r;
+  });
+  canal("relatorio:gerar", async () => {
+    const dir = srv.relatorio(app.getPath("desktop"), app.getVersion());
+    let arquivo = dir;
+    if (process.platform === "win32") {
+      const zip = dir + ".zip";
+      await new Promise((ok) => {
+        const p = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `Compress-Archive -Path '${dir.replace(/'/g, "''")}\*' -DestinationPath '${zip.replace(/'/g, "''")}' -Force`], { windowsHide: true });
+        p.on("exit", ok); p.on("error", ok);
+      });
+      if (fs.existsSync(zip)) { fs.rmSync(dir, { recursive: true, force: true }); arquivo = zip; }
+    }
+    shell.showItemInFolder(arquivo);
+    return arquivo;
+  });
   canal("teste:codigo", (c) => srv.codigo(c));
   canal("teste:peso", (kg) => srv.balanca.simular(kg));
   canal("catalogo:atualizar", () => srv.atualizarCatalogo().then(() => srv.painel().catalogo));

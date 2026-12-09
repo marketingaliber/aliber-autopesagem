@@ -55,6 +55,12 @@ não programa: explique em português simples, com passo a passo, e entregue sem
   OCR do Windows (Windows.Media.Ocr) com foto 2x; posições relativas ao título "Comanda N" (seta = título.x-45,
   lupa = seta.x, título.cy+47, escala do DPI). Antes do CTRL+S qualquer surpresa = descarta e nadaLancado.
 - `testes/pdvfalso.js` imita a tela (posições reais) para testar a receita no Linux.
+- DIAGNÓSTICO (0.2.3): cada lançamento grava uma TRILHA (passos, telas reconhecidas, textos do OCR) e, na falha,
+  uma FOTO da janela do PDV+ (`foto` no robo.ps1) em %APPDATA%\Aliber Autopesagem\diagnostico (40 últimas); vão no
+  pedido (`diagnostico`) e no registro (`robo-falhou`). Painel > Teste: "Diagnóstico do robô" (só olha: frente + OCR +
+  foto, mostra a tela reconhecida) e "Gerar relatório para o suporte" (`core/relatorio.js` → .zip na Área de
+  Trabalho com relatorio.txt, fila.json, config.json, registros e fotos). Pedido "aguardando" mostra `ultimoErro`
+  e a tentativa; cartão Robô mostra "esperando o quiosque ficar livre" (`esperandoQuiosque`).
 - Comanda 1 do PC do dono ficou com itens de teste (ALMOÇO 0,452 + FANTA 2L): o dono cancela.
 - UMA TELA SÓ, sem hardware (pedido do dono): MODO VIDRO (app/main.js `vidro`). Quiosque sempre por cima,
   em tela cheia, `setContentProtection` (fora das capturas: o OCR enxerga o PDV+ por baixo). Durante o

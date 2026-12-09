@@ -62,7 +62,7 @@ export const conferenciaSimulada = { async antes() { return { itens: [] }; }, as
 export class Robo {
   constructor({ fila, executor, conferencia, registrar = () => {}, intervaloMs = 1000, vidro = null, podeUsarTela = () => true }) {
     Object.assign(this, { fila, executor, conferencia, registrar, intervaloMs, vidro, podeUsarTela });
-    this.ocupado = false; this.pausado = null; this.timer = null; this.atual = null; this.ultimoErro = null;
+    this.ocupado = false; this.pausado = null; this.timer = null; this.atual = null; this.ultimoErro = null; this.esperandoQuiosque = false;
   }
 
   iniciar() { if (!this.timer) this.timer = setInterval(() => this.ciclo().catch((e) => this.registrar("robo-erro", e.message)), this.intervaloMs); }
@@ -71,14 +71,14 @@ export class Robo {
   retomar() { this.pausado = null; }
   trocar({ executor, conferencia }) { if (executor) this.executor = executor; if (conferencia) this.conferencia = conferencia; }
 
-  estado() { return { ocupado: this.ocupado, pausado: this.pausado, atual: this.atual, ultimoErro: this.ultimoErro, modo: this.executor?.nome || "?" }; }
+  estado() { return { ocupado: this.ocupado, pausado: this.pausado, atual: this.atual, ultimoErro: this.ultimoErro, modo: this.executor?.nome || "?", esperandoQuiosque: this.esperandoQuiosque }; }
 
   /** Pedidos com erro "seguro" voltam para a fila sozinhos, até 3 tentativas. */
   reagendar() {
     const agora = Date.now();
     for (const i of this.fila.itens) {
       if (i.status === "erro" && i.nadaLancado && i.tentativas < TENTATIVAS_AUTO && agora - Date.parse(i.atualizadoEm) > ESPERA_REPETIR_MS) {
-        this.fila.marcar(i.id, "aguardando", { erro: null });
+        this.fila.marcar(i.id, "aguardando", { erro: null, ultimoErro: i.erro });
       }
     }
   }
@@ -89,7 +89,8 @@ export class Robo {
     const item = this.fila.proximo();
     if (!item) return;
     // robô que usa a tela do PDV+ só trabalha com o quiosque livre (ninguém pesando ou bipando)
-    if (this.executor.usaTela && !this.podeUsarTela()) return;
+    this.esperandoQuiosque = !!(this.executor.usaTela && !this.podeUsarTela());
+    if (this.esperandoQuiosque) return;
     this.ocupado = true; this.atual = item.id;
     try { await this.processar(item); } finally { this.ocupado = false; this.atual = null; }
   }
@@ -101,7 +102,7 @@ export class Robo {
       antes = await this.conferencia.antes(item);
     } catch (e) {
       // não conseguiu ler o banco ou a comanda está fechando: nada foi feito no PDV+
-      this.fila.marcar(item.id, "erro", { erro: e.message, nadaLancado: true });
+      this.fila.marcar(item.id, "erro", { erro: e.message, ultimoErro: e.message, nadaLancado: true });
       this.ultimoErro = e.message;
       return;
     }
@@ -111,9 +112,11 @@ export class Robo {
       try { await this.executor.lancar(item); } finally { if (this.vidro && this.executor.usaTela) this.vidro.desligar(); }
     } catch (e) {
       const seguro = e instanceof ErroRobo && e.nadaLancado;
-      this.fila.marcar(item.id, seguro ? "erro" : "duvida", { erro: e.message, nadaLancado: seguro });
+      // passo a passo do que o robô viu e a foto da tela do PDV+ (para o relatório do suporte)
+      const diagnostico = e.trilha || e.foto ? { trilha: (e.trilha || []).slice(-60), foto: e.foto || null, em: new Date(Date.now()).toISOString() } : undefined;
+      this.fila.marcar(item.id, seguro ? "erro" : "duvida", { erro: e.message, ultimoErro: e.message, nadaLancado: seguro, ...(diagnostico ? { diagnostico } : {}) });
       this.ultimoErro = e.message;
-      this.registrar("robo-falhou", { id: item.id, erro: e.message, seguro });
+      this.registrar("robo-falhou", { id: item.id, comanda: item.comanda, tentativa: (item.tentativas || 0) + 1, erro: e.message, seguro, foto: e.foto || null, trilha: (e.trilha || []).slice(-60) });
       if (e.pausar || !seguro) this.pausar(seguro ? e.message : `Pedido da comanda ${item.comanda} ficou em dúvida. Confira no PDV+ e libere o robô.`);
       return;
     }

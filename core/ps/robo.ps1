@@ -224,6 +224,18 @@ while ($true) {
         $l = Ler-Tela $i.x $i.y $i.w $i.h
         Responder ([ordered]@{ id = $id; ok = $true; janela = $i; linhas = $l })
       }
+      "foto" {
+        if ($h -eq [IntPtr]::Zero) { throw "O PDV+ nao esta aberto." }
+        $i = Info-Janela $h
+        if ($i.minimizada -or $i.w -lt 100) { throw "A janela do PDV+ esta minimizada." }
+        $bmp = New-Object System.Drawing.Bitmap $i.w, $i.h
+        $g = [System.Drawing.Graphics]::FromImage($bmp)
+        $g.CopyFromScreen($i.x, $i.y, 0, 0, $bmp.Size)
+        $g.Dispose()
+        $bmp.Save([string]$c.caminho, [System.Drawing.Imaging.ImageFormat]::Png)
+        $bmp.Dispose()
+        Responder ([ordered]@{ id = $id; ok = $true; caminho = [string]$c.caminho })
+      }
       "clicar" {
         if (-not [AliberTela]::EstaNaFrente($h)) { throw "O PDV+ saiu da frente antes do clique." }
         [AliberTela]::Clicar([int]$c.x, [int]$c.y); Start-Sleep -Milliseconds 120

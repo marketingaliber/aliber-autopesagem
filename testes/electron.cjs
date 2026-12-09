@@ -37,6 +37,8 @@ const path = require("path");
   await w.waitForTimeout(22000);
   await painel.waitForTimeout(2000);
   await painel.screenshot({ path: `${S}/8-pendente.png` });
+  await painel.click("nav [data-aba=teste]"); await painel.waitForTimeout(500);
+  await painel.screenshot({ path: `${S}/10-teste.png` });
   await painel.click("nav [data-aba=historico]"); await painel.waitForTimeout(500);
   await painel.screenshot({ path: `${S}/9-historico.png` });
   await app.close();
