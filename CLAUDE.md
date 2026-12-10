@@ -18,7 +18,15 @@ não programa: explique em português simples, com passo a passo, e entregue sem
 - Eventos: colocar prato, retirar prato, bipar comanda, bipar bebida, inatividade (`fluxo.inatividadeS`).
 - Comanda bipada antes de tudo: recusa. Comanda com o prato ainda na balança: guarda e conclui ao retirar.
 - Inatividade sem comanda: prato vira PENDENTE (painel, atendente informa a comanda); bebida solta é descartada.
-- Prato novo com o anterior esperando comanda: bloqueia ("Bipe a comanda do prato anterior").
+- Prato novo com o anterior esperando comanda: bloqueia ("Prato anterior sem comanda / O prato de X kg é seu? Bipe
+  a comanda. Não é? Aguarde"), mas só por `fluxo.bloqueioS` (8 s): depois o anterior vira PENDENTE e o novo é pesado
+  (0.3.0: o próximo da fila bipava a comanda DELE e pagava o prato de quem saiu sem bipar).
+- Comanda bipada fecha o pedido NA HORA, mesmo com o prato na balança (fica travado até sair). Antes esperava o prato
+  sair e a bebida do próximo cliente entrava nessa comanda (0.3.0). Comanda bipada com o peso estabilizando = guardada
+  ("Comanda N recebida") e o pedido fecha quando o peso registra.
+- Mesmo código de novo em < `fluxo.repeticaoMs` (800 ms) = leitura dupla, ignorada (registro `bipada-repetida`).
+- Comanda bipada sem nada novo e com pedido dela nos últimos `fluxo.recenteMin` (10) min = mostra a situação
+  ("Comanda N já registrada ✓ / sendo lançado", "pedido recebido / um atendente vai conferir") — `Fila.ultimoDaComanda`.
 - Código só números com até `comandaMaxDigitos` (4) = comanda; produto SÓ por EAN-13 válido (0.2.9; EAN-8 só com
   `fluxo.aceitarEan8`). Bebida precisa de código de barras cadastrado no PDV+ (prod_cod_barras).
 - Sem impressora. Cliente do piloto: leitor de código de barras; tela de PC comum; PDV+ instalado no mesmo PC.
@@ -255,8 +263,44 @@ não programa: explique em português simples, com passo a passo, e entregue sem
 - Alternativas se o vidro falhar no PC: mensagens direto na janela do PDV+ (PostMessage/UI Automation, sem
   foco) ou driver de monitor virtual (software gratuito). Sessão RDP em loopback: não (licença do Windows).
 
+- 0.3.0 (10/12, depois do erro da comanda 1 no PC de teste; pedido do dono: "o usuário vai fazer 100% errado, cerque
+  isso, rode vários backtests"):
+  - COMANDA 1: o "1" SOZINHO no campo Identificador (traço fino + cursor) não sai no OCR ("Identificador | Buscar")
+    e o robô desistia depois de 4 tentativas. `abrirComanda`: campo "vazio" = relê só o campo em 3x; continua vazio e
+    o número só tem "1" (`numeroFino`) = Enter assim mesmo e a prova é o TÍTULO "Comanda N" (comanda errada = sai
+    sem salvar e tenta de novo; lista parada 3,5 s = o Enter não fez nada). Título "Comanda" sem número (só com o
+    botão Salvar) = relê o título em 3x; só a comanda 1 é aceita sem número. Zeros na frente valem ("008" = 8).
+    Apagar no campo = o que há nele + 4 (sobra de bipada de 13 números).
+  - robo.ps1 `teclasmsg`: dígito só por WM_CHAR. Com WM_KEYDOWN junto, o PDV+ 20.6.0 recebia 2 vezes ("1" virou
+    "11" na foto de 10/12 13:47: o TranslateMessage do Flutter cria outro WM_CHAR do KEYDOWN).
+  - TOTAL DA COMANDA como juiz (`totalDaTela`, painel da direita "Total R$ X"): cada item tem que somar o valor dele
+    (passos levam `valor`: preço da bebida, kg x preço do self). Não subiu em 2,5 s e o termo continua na busca = o
+    Enter se perdeu: Enter de novo (só com o total como prova). Subiu ~2x = entrou 2 vezes: sai sem salvar. Total
+    ilegível ou item sem preço = como antes. NÃO dar 2º Enter sem o total: no 20.6.0 a busca às vezes fica ABERTA
+    com o código depois que o produto entra (trilha de 10/12 13:47).
+  - Busca: o termo tem que aparecer INTEIRO (`termoInteiro`: letra trocada pelo OCR passa, 1 a cada 10; letra
+    FALTANDO não), 3 tentativas. "Nenhum produto encontrado" = clica em "Todos" e repete 1 vez. CONFIRMAR do peso e
+    botão Salvar: clique perdido (diálogo/comanda ainda na tela muito depois) = clica de novo 1 vez (salvar leva ≤ 1 s).
+  - Robô: erro seguro tenta 5 vezes (30 s, 30 s, 2 min, 5 min); pausa segura (PDV+ fechado, outra tela...) se
+    desfaz sozinha em 60 s (`retomaEmS` na barrinha). Dúvida nunca se desfaz sozinha.
+  - BALANÇA Prix 3 (muda com o prato vazio): troca rápida de prato (< 2,5 s) = o prato novo era tomado pelo anterior
+    travado e NUNCA pesado. `Prato.saiu`: quadro caindo (< 60% do registrado) + balança calada > ~1,2 s = saiu; o
+    quadro velho não vira prato novo (`semQuadroVelho`). Prato que "some" antes de pesar com comanda guardada fecha
+    só as bebidas que já estavam quando ela foi bipada.
+  - BACKTEST (`testes/backtest.js`, com semente): quiosque (clientes reagindo à tela, 10 tipos de erro de cliente,
+    balança Prix 3 ou que manda zero), robô (PdvFalso com ~25 manias: OCR, perda de tecla/clique, busca aberta,
+    janela por cima, Enter dobrado, sem total...) e ponta a ponta. Regras que nunca podem quebrar = VIOLAÇÃO. Rodado
+    16.000 cenários do quiosque + 600 do robô + 160 ponta a ponta: 0 violações; robô 99,5% dos possíveis (o resto =
+    perda de tecla extrema, para sem lançar). Risco que sobra (sem solução sem tela de toque): quem sai sem bipar e o
+    próximo só bipa BEBIDA — a bebida do próximo junta com o prato abandonado (~0,4% dos clientes na simulação).
+  - Não vista na tela ainda: a releitura em 3x, o título sem número e o total na tela vêm de fotos; conferir a trilha
+    (`campo-3x`, `enter-sem-ver`, `total-inicial`) no primeiro teste no PC.
+
 ## Testes
 - `node testes/rodar.js` (fluxo, fila, robô, balança, leitor; banco real com `BANCO_PDV=/caminho/navi_db.db`).
+- `node testes/backtest.js` (padrão 1500 quiosque + 300 robô + 100 ponta a ponta, ~70 s; `--rapido`;
+  `--quiosque N --robo N --ponta N --semente S --ver`). Falhou numa semente = repete igual com `--semente`.
+  Para ver o quiosque passo a passo: `simularQuiosque(s, { espiar })`. Rodar antes de publicar.
   NUNCA subir o banco do cliente para o GitHub (está no .gitignore: *.db).
 - `S=/tmp/fotos DADOS=/tmp/dados NODE_PATH=/opt/npm-tools/node_modules xvfb-run -a node testes/electron.cjs`
   abre o app com balança simulada e tira fotos (precisa de config.json em DADOS com pastaPdv e produtoKg).

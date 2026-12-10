@@ -108,22 +108,50 @@ export function digitosOcr(t) {
   return String(t).toUpperCase().split("").map((c) => m[c] ?? c).join("").replace(/\D/g, "");
 }
 
+/** Texto do campo Identificador lido pelo OCR: só as palavras feitas de "dígitos" (0-9 e letras que o OCR confunde). */
+export function textoDoCampo(palavras) {
+  return (palavras || []).filter((p) => /^[0-9OQDILTZSGB|!\[\]]+$/i.test(String(p.t ?? "")))
+    .sort((a, b) => a.x - b.x).map((p) => String(p.t)).join("");
+}
+
 /**
  * O número da comanda apareceu no campo Identificador? `palavras` = palavras do OCR na altura do campo.
  * Só contam palavras feitas de "dígitos" (0-9 e letras que o OCR confunde: I, l, O, S...), juntas da esquerda para
  * a direita (rótulos "Identificador"/"Buscar" ficam de fora). Vale o número exato ou com UM caractere a mais no fim:
- * o cursor piscando sai como |, I, l ou 1 ("8|" = "81").
+ * o cursor piscando sai como |, I, l ou 1 ("8|" = "81"). Zeros na frente não mudam o número ("008" = 8: o PDV+ lê
+ * o número, comanda_config.numero é INTEGER).
  * Bug do Galpão (09/12 21h): o cursor era tirado com /[|Il!]+$/ (TODOS do fim). No PDV+ o "1" sai como "I" no
  * OCR, então "11|" lido "III" virava "" e qualquer comanda com 1 no fim (1, 11, 21...) nunca conferia.
  */
 export function numeroNoCampo(palavras, numero) {
-  const alvo = String(numero);
-  const txt = (palavras || []).filter((p) => /^[0-9OQDILTZSGB|!\[\]]+$/i.test(String(p.t ?? "")))
-    .sort((a, b) => a.x - b.x).map((p) => String(p.t)).join("");
+  const alvo = String(Number(numero));
+  const txt = textoDoCampo(palavras);
   if (!txt) return false;
-  if (digitosOcr(txt) === alvo) return true;
-  return /^[|Il1iT!\[\]]$/.test(txt.slice(-1)) && digitosOcr(txt.slice(0, -1)) === alvo;
+  const num = (x) => digitosOcr(x).replace(/^0+(?=\d)/, "");
+  if (num(txt) === alvo) return true;
+  return /^[|Il1iT!\[\]]$/.test(txt.slice(-1)) && num(txt.slice(0, -1)) === alvo;
 }
+
+/**
+ * O termo digitado está INTEIRO no texto lido? Aceita poucas letras TROCADAS (o OCR lê errado: 1 a cada 10), mas
+ * não letra FALTANDO: tecla perdida desalinha o resto e não passa. Antes valiam as 5 primeiras letras e
+ * "ALMOO DIA DESEMANA" (Ç e espaço perdidos) passava; a busca não achava nada (backtest de 10/12, semente 150).
+ */
+export function termoInteiro(lido, alvo) {
+  if (!alvo) return false;
+  if (lido.includes(alvo)) return true;
+  const tolera = Math.floor(alvo.length / 10);
+  if (!tolera) return false;
+  for (let i = 0; i + alvo.length <= lido.length; i++) {
+    let erros = 0;
+    for (let k = 0; k < alvo.length && erros <= tolera; k++) if (lido[i + k] !== alvo[k]) erros++;
+    if (erros <= tolera) return true;
+  }
+  return false;
+}
+
+/** Números que o OCR pode não enxergar no campo: só traços finos ("1", "11"...). Ver abrirComanda. */
+export const numeroFino = (numero) => /^1+$/.test(String(numero));
 
 /** Em que tela o PDV+ está. */
 export function reconhecer(tela) {
@@ -135,17 +163,26 @@ export function reconhecer(tela) {
   if (tem("Balança etiquetadora")) return { tela: "aviso", aviso: "etiquetadora" };
   if (tem("Descartar e sair")) return { tela: "descartar" };
   if ((tem("Quantidade") || tem("CANCELAR")) && tem("CONFIRMAR")) return { tela: "quantidade" };
+  // botão "CTRL+S - Salvar" só existe dentro da comanda
+  const salvar = !!(tem("CTRL+S") || tem("Salvar"));
+  let soComanda = null;   // título "Comanda" sem número (o OCR não pegou o número)
   for (const l of tela.linhas || []) {
+    if (!(l.p?.[0] && l.p[0].y < topo)) continue;
     // o OCR às vezes troca dígito por letra parecida (6 vira G, 0 vira O, 1 vira l...) ou cola "Comanda6"
-    // "COMANDAS" (título da lista) não pode virar "Comanda 5": colado ao título só vale se começar com dígito
+    // "COMANDAS" (título da lista) não pode virar "Comanda 5": colado ao título só vale dígito ou I/l/| (= 1)
     // dígitos separados por 1 espaço também valem ("Comanda 1 1" = 11): o "1" estreito do PDV+ às vezes sai separado
-    const m = norm(l.t).match(/^COMANDA(?: ((?:[0-9OQDILTZSGB|] ?){1,5})|([0-9][0-9OQDILTZSGB|]{0,4}))(?![A-Z0-9])/);
-    if (m && l.p?.[0] && l.p[0].y < topo) {
+    const n = norm(l.t);
+    const m = n.match(/^COMANDA(?: ((?:[0-9OQDILTZSGB|] ?){1,5})|([0-9IL|][0-9OQDILTZSGB|]{0,4}))(?![A-Z0-9])/);
+    if (m) {
       const numero = Number(digitosOcr(m[1] || m[2]));
       if (numero > 0) return { tela: "comanda", numero, titulo: acharTexto(tela, "Comanda") || { x: l.p[0].x, cy: Math.round(l.p[0].y + l.p[0].h / 2) } };
     }
+    if (/^COMANDA$/.test(n) && !soComanda) soComanda = { x: l.p[0].x, cy: Math.round(l.p[0].y + l.p[0].h / 2) };
   }
-  const titulo = tem("Comandas", { acima: topo });
+  // dentro da comanda, mas o número do título não saiu no OCR (ex.: "Comanda 1", traço fino): quem chamou decide
+  if (soComanda && salvar) return { tela: "comanda", numero: null, semNumero: true, titulo: soComanda };
+  // lista: título "Comandas" (às vezes o OCR come o "s": "Comanda" sem o botão Salvar também vale)
+  const titulo = tem("Comandas", { acima: topo }) || (soComanda && !salvar ? soComanda : null);
   if (titulo && (tem("Identificador") || tem("Buscar"))) {
     // o campo fica na mesma altura do botão "Buscar" (com texto digitado, o rótulo "Identificador" sobe)
     const b = tem("Buscar"), r = tem("Identificador");
@@ -187,6 +224,25 @@ export function botoesQuantidade(tela) {
   return { 1: em(0, 0), 2: em(1, 0), 3: em(2, 0), 4: em(0, 1), 5: em(1, 1), 6: em(2, 1), 7: em(0, 2), 8: em(1, 2), 9: em(2, 2), 0: em(1, 3), back: em(2, 3) };
 }
 
+/**
+ * Total da comanda na tela (painel da direita: "Subtotal / Desconto na venda / Taxas / Total R$ 0,00", foto de
+ * 09/12). null = não deu para ler (aí o robô não usa o total para conferir). "Subtotal" não confunde: a busca é
+ * pela palavra inteira "Total".
+ */
+export function totalDaTela(tela) {
+  const rot = acharTexto(tela, "Total");
+  if (!rot) return null;
+  const e = (tela.janela && tela.janela.escala) || 1;
+  let valor = null, x = -Infinity;
+  for (const l of tela.linhas || []) for (const p of l.p || []) {
+    const txt = String(p.t ?? "").replace(/^(R\$|RS|R\$S)/i, "");
+    const m = txt.match(/^(\d{1,3}(?:[.,]?\d{3})*|\d+)[.,](\d{2})$/);
+    if (!m || Math.abs(p.y + p.h / 2 - rot.cy) > 12 * e || p.x <= rot.x + 60 * e || p.x < x) continue;
+    x = p.x; valor = Number(m[1].replace(/[.,]/g, "") + "." + m[2]);
+  }
+  return valor;
+}
+
 /** Termo para a busca do PDV+: código de barras quando existir (e não for "etiqueta de balança"), senão o nome. */
 export function termoBusca(codigo, nome) {
   const c = String(codigo || "").trim();
@@ -200,10 +256,11 @@ export function passosDoPedido(pedido) {
   const passos = [];
   if (pedido.prato) {
     const kg = Number(pedido.prato.liquidoKg);
-    passos.push({ termo: termoBusca(pedido.prato.codigo, pedido.prato.nome), nome: pedido.prato.nome, kg, gramas: String(Math.round(kg * 1000)), mostra: kg.toFixed(3).replace(".", ",") });
+    const valor = Number(pedido.prato.valor) > 0 ? Number(pedido.prato.valor) : Number(pedido.prato.precoKg) > 0 ? Math.round(kg * pedido.prato.precoKg * 100) / 100 : 0;
+    passos.push({ termo: termoBusca(pedido.prato.codigo, pedido.prato.nome), nome: pedido.prato.nome, kg, gramas: String(Math.round(kg * 1000)), mostra: kg.toFixed(3).replace(".", ","), valor });
   }
   for (const b of pedido.bebidas || []) {
-    for (let i = 0; i < b.qtd; i++) passos.push({ termo: termoBusca(b.lido || b.codigo, b.nome), nome: b.nome });
+    for (let i = 0; i < b.qtd; i++) passos.push({ termo: termoBusca(b.lido || b.codigo, b.nome), nome: b.nome, valor: Number(b.preco) > 0 ? Number(b.preco) : 0 });
   }
   return passos;
 }
@@ -362,14 +419,190 @@ export function executorTelaPdv({ ajudante = new AjudanteTela(), registrar = () 
   }
 
   /**
+   * A tela é a comanda `numero`? Título sem número (o OCR não pegou um "1" fino) só vale para a comanda 1 e só
+   * depois que ela foi conferida ao abrir (`comandaAberta`).
+   */
+  let comandaAberta = null;
+  const naComanda = (t, numero) => !!t && t.tela.tela === "comanda" && (t.tela.numero === numero || (t.tela.semNumero && numero === 1 && comandaAberta === 1));
+
+  /** Lê de novo só o título, ampliado 3x, quando o OCR leu "Comanda" sem o número. */
+  async function numeroDoTitulo(t) {
+    const j = t.janela, e = j.escala || 1, ti = t.tela.titulo;
+    try {
+      const r = await aj.cmd({ cmd: "ocr", escala: 3, regiao: { x: 0, y: Math.max(0, Math.round(ti.cy - j.y - 26 * e)), w: Math.round(Math.min(j.w, ti.x - j.x + 420 * e)), h: Math.round(52 * e) } });
+      if (!r.ok) return null;
+      normalizarOcr(r);
+      const s = reconhecer({ ...r, linhas: [...r.linhas, { t: "CTRL+S - Salvar", p: [{ t: "CTRL+S", x: j.x, y: j.y + j.h, w: 10, h: 10 }] }] });
+      anotar("titulo-3x", { textos: r.linhas.map((l) => l.t).join(" | ").slice(0, 120), numero: s.numero ?? null });
+      return s.tela === "comanda" && s.numero > 0 ? s.numero : null;
+    } catch { return null; }
+  }
+
+  /**
+   * Depois do Enter no Identificador: espera a comanda abrir (ou um aviso). Lista parada por ~3,5 s = o Enter não
+   * fez nada (campo vazio, tecla perdida). "Carregando atendimento" = só esperar.
+   */
+  async function depoisDoEnter() {
+    const fim = Date.now() + 9000 * Math.max(fator, 0.05);
+    let listaDesde = 0, t = null;
+    while (Date.now() < fim) {
+      t = await ler();
+      const s = t.tela;
+      if (["comanda", "aviso", "quantidade", "descartar", "inicio"].includes(s.tela)) return t;
+      if (s.tela === "lista") { if (!listaDesde) listaDesde = Date.now(); else if (Date.now() - listaDesde > 3500 * Math.max(fator, 0.05)) return t; }
+      else listaDesde = 0;
+      await pausa(120);
+    }
+    return t || await ler();
+  }
+
+  /**
+   * Abre a comanda na tela Comandas: clica no campo Identificador, apaga, digita o número, CONFERE no campo e dá
+   * Enter. A prova final é o TÍTULO "Comanda N" depois do Enter: comanda errada = sai sem salvar e tenta de novo.
+   * Galpão 10/12 (PDV+ 20.6.0): o "1" SOZINHO (traço fino + cursor) não sai no OCR do campo ("Identificador |
+   * Buscar"): o robô digitava a comanda 1 quatro vezes e desistia. Agora: campo "vazio" = relê o campo ampliado
+   * 3x; continua vazio e o número só tem traço fino (1, 11...) = dá o Enter assim mesmo e confere pelo título.
+   * Apagar: o que há no campo + folga (sobra de bipada no campo com 13 números não sai com 6 "apagar").
+   */
+  async function abrirComanda(numero, tLista) {
+    // PDV+ 20.5.2: o campo Identificador ignora texto unicode; só teclas (VK). Se o SendInput não chegar,
+    // manda as teclas por MENSAGEM direto na janela do Flutter (como o clique "msg").
+    // Teclas de verdade primeiro (a busca de produto e o peso só funcionam com elas). "Por mensagem" é só a
+    // reserva para o número da comanda e NÃO fica guardada para os próximos lançamentos.
+    modoTecla = "real";
+    const jeitos = [[modoClique, "campo", "real"], [modoClique === "msg" ? "real" : "msg", "campo", "real"],
+      [modoClique, "campo", "msg"], ["msg", "rotulo", "msg"]];
+    const digitos = String(numero).split("");
+    let t = tLista;
+    let vistoNoCampo = null;    // o PDV+ mostrou o número certo no campo pelo menos 1 vez
+    for (let tentativa = 0; tentativa < jeitos.length; tentativa++) {
+      const [modo, onde, jeitoTecla] = jeitos[tentativa];
+      if (t.tela.tela !== "lista") t = await irParaLista();
+      const e0 = t.janela.escala || 1, campoY = t.tela.campo.cy;
+      // conferência lendo só a faixa do campo Identificador (rápido); o OCR da janela do PDV+ não pega outra janela
+      // por cima. Depois do Enter o robô ainda confere que abriu a comanda CERTA.
+      const regiaoCampo = { x: 0, y: Math.round(campoY - t.janela.y - 34 * e0), w: t.janela.w, h: Math.round(68 * e0) };
+      const faixa = (v) => (v.linhas || []).flatMap((l) => l.p || []).filter((p) => Math.abs(p.y + p.h / 2 - campoY) < 40 * e0);
+      const alvo = onde === "campo" ? t.tela.campo : (acharTexto(t, "Identificador") || t.tela.campo);
+      await clicar(alvo.cx, alvo.cy, modo);
+      await pausa(120);
+      if (tentativa > 0) { try { const q = await aj.cmd({ cmd: "teclado" }); if (q.ok) anotar("teclado", { quem: q.quem }); } catch {} }
+      // apagar: SEMPRE por tecla de verdade. O "apagar" por mensagem não funciona no Flutter: na reserva por
+      // mensagem o número antigo ficava no campo e o novo era somado ("11" + "11" = "1111", foto de 09/12 21h).
+      const sobra = textoDoCampo(faixa(t)).length;
+      const apagar = Array(Math.min(30, Math.max(tentativa === 0 ? 6 : 10, sobra + 4))).fill("back");
+      if (jeitoTecla === "msg") {
+        try { await teclas(...apagar); } catch (e) { anotar("apagar-falhou", { erro: e.message }); }   // PDV+ sem foco: segue só por mensagem
+        await teclasMsg(...digitos);
+      }
+      else await teclas(...apagar, ...digitos);
+      await pausa(120);
+      let v = await ler(regiaoCampo);
+      let conferiu = numeroNoCampo(faixa(v), numero);
+      let vazio = !conferiu && !textoDoCampo(faixa(v));
+      if (vazio) {
+        // nada no campo: número fino que o OCR não pega? relê só o campo, ampliado 3x
+        const v3 = await aj.cmd({ cmd: "ocr", escala: 3, regiao: regiaoCampo }).catch(() => null);
+        if (v3 && v3.ok) {
+          normalizarOcr(v3);
+          anotar("campo-3x", { textos: v3.linhas.map((l) => l.t).join(" | ").slice(0, 120) });
+          conferiu = numeroNoCampo(faixa(v3), numero);
+          vazio = !conferiu && !textoDoCampo(faixa(v3));
+          v = v3;
+        }
+      }
+      const cegas = !conferiu && vazio && numeroFino(numero);
+      if (!conferiu && !cegas) {
+        anotar("numero-nao-apareceu", { tentativa, modo, tecla: jeitoTecla, textos: (v.linhas || []).map((l) => l.t).join(" | ").slice(0, 120) });
+        t = await ler();
+        continue;
+      }
+      if (cegas) anotar("enter-sem-ver", { tentativa, motivo: `campo vazio no OCR com a comanda ${numero} (traço fino)` });
+      else vistoNoCampo = true;
+      if (jeitoTecla === "msg") await teclasMsg("enter"); else await teclas("enter");   // por mensagem o Enter do campo funciona
+      await pausa(250);
+      t = await depoisDoEnter();
+      if (t.tela.tela === "comanda" && t.tela.semNumero) {
+        const n = await numeroDoTitulo(t);
+        if (n) t.tela = { ...t.tela, numero: n, semNumero: false };
+        // só a comanda 1 tem número que pode sumir até no título (traço fino); o banco confere depois
+        else if (numero === 1) anotar("titulo-sem-numero", { aceito: 1 });
+      }
+      if (t.tela.tela === "comanda" && (t.tela.numero === numero || (t.tela.semNumero && numero === 1))) {
+        comandaAberta = numero;
+        if (modo !== modoClique) { anotar("modo-clique", { de: modoClique, para: modo }); modoClique = modo; }
+        if (jeitoTecla !== modoTecla) { anotar("modo-tecla", { de: modoTecla, para: jeitoTecla }); modoTecla = jeitoTecla; }
+        return t;
+      }
+      if (t.tela.tela === "aviso" && t.tela.aviso === "comanda-nao-encontrada" && !cegas) {
+        // o número estava certo no campo e o PDV+ disse que não existe
+        await fecharAviso(t);
+        throw new ErroRobo(`O PDV+ diz que a comanda ${numero} não existe.`, { nadaLancado: true });
+      }
+      if (t.tela.tela !== "lista") {
+        // comanda errada (tecla perdida/dobrada), aviso ou outra tela: sai SEM salvar e tenta de novo
+        anotar("abriu-errado", { tentativa, tela: t.tela.tela + (t.tela.numero ? " " + t.tela.numero : "") + (t.tela.aviso ? " " + t.tela.aviso : "") });
+        if (t.tela.tela === "aviso") await fecharAviso(t);
+        else if (!(await descartar())) throw new ErroRobo(`Abri outra tela no lugar da comanda ${numero} e não consegui voltar para Comandas sem salvar.`, { nadaLancado: true, pausar: true });
+        t = await ler();
+      } else anotar("enter-sem-efeito", { tentativa });
+    }
+    throw new ErroRobo(vistoNoCampo ? `A comanda ${numero} não abriu no PDV+.` : `Digitei a comanda ${numero}, mas o número não apareceu no campo Identificador do PDV+.`, { nadaLancado: true });
+  }
+
+  /**
    * Um item na comanda aberta. `tAgora` = a última leitura COMPLETA da tela (a comanda): não lê de novo à toa.
    * Devolve a leitura completa da comanda depois do item (para o próximo item e para o "Salvar").
    * Velocidade (09/12): as conferências leem só a REGIÃO necessária (linha da busca, valor do peso) e o teclado
    * de peso é clicado numa ida só; as conferências de segurança continuam todas.
    */
-  async function lancarPasso(passo, numero, tAgora) {
+  /**
+   * TOTAL DA COMANDA como juiz de cada item (backtest de 10/12: o Flutter perde teclas e o Enter da busca às vezes
+   * não chega — o produto não entrava, o robô salvava sem ele e o pedido ficava em dúvida). Espera o total subir.
+   */
+  async function esperarTotal(t0, antes, ms = 2500) {
+    let t = t0, total = totalDaTela(t);
+    const fim = Date.now() + ms * Math.max(fator, 0.05);
+    while ((total == null || total < antes + 0.005) && Date.now() < fim) {
+      await pausa(150);
+      t = await ler();
+      if (t.tela.tela !== "comanda") break;
+      total = totalDaTela(t);
+    }
+    return { t, total };
+  }
+
+  /**
+   * Confere no total que o item entrou UMA vez: não subiu = não entrou; subiu ~2x o valor = entrou 2 vezes (sai sem
+   * salvar). Total que não dá para ler ou item sem preço: segue sem essa conferência (o banco confere depois).
+   */
+  async function conferirTotal(r, passo, conta) {
+    if (r.total == null) { conta.total = null; anotar("total-sem-leitura", {}); return; }
+    const subiu = r.total - conta.total;
+    if (subiu < 0.005) await falharAntesDeSalvar(`O ${passo.nome} não entrou na comanda (o total não mudou).`);
+    if (subiu > passo.valor * 1.75) await falharAntesDeSalvar(`O PDV+ lançou o ${passo.nome} mais de uma vez (o total subiu R$ ${subiu.toFixed(2).replace(".", ",")}).`);
+    conta.total = r.total;
+  }
+
+  async function lancarPasso(passo, numero, tAgora, repetindo = false, conta = { total: null }) {
     let t = tAgora && tAgora.tela && tAgora.tela.tela === "comanda" ? tAgora : await ler();
-    if (t.tela.tela !== "comanda" || t.tela.numero !== numero) await falharAntesDeSalvar(`Saí da comanda ${numero} sem querer.`);
+    if (!naComanda(t, numero)) await falharAntesDeSalvar(`Saí da comanda ${numero} sem querer.`);
+    // aviso depois do Enter da busca. "Nenhum produto encontrado" pode ser a categoria errada marcada (o clique em
+    // "Todos" se perdeu: a busca só procura na categoria marcada): fecha, clica em "Todos" e repete UMA vez.
+    // Nada entrou na comanda com o aviso, então repetir é seguro.
+    const avisoDaBusca = async (tAviso) => {
+      if (!repetindo && tAviso.tela.aviso === "produto-nao-encontrado") {
+        anotar("produto-nao-achado-repete", { termo: passo.termo });
+        await fecharAviso(tAviso);
+        let tc = await ler();
+        if (naComanda(tc, numero)) {
+          const todos = acharTexto(tc, "Todos");
+          if (todos) { await clicar(todos.cx, todos.cy); await pausa(150); tc = await ler(); }
+          return lancarPasso(passo, numero, tc, true, conta);
+        }
+      }
+      return falharAntesDeSalvar(tAviso.tela.aviso === "etiquetadora" ? `O PDV+ recusou o código ${passo.termo} (etiqueta de balança).` : `O PDV+ não encontrou o produto "${passo.termo}".`);
+    };
     const j = t.janela, e = j.escala || 1;
     const titulo = t.tela.titulo;
     const lupa = { x: titulo.x - 45 * e, y: titulo.cy + 47 * e };
@@ -384,11 +617,12 @@ export function executorTelaPdv({ ajudante = new AjudanteTela(), registrar = () 
     const soLetras = (x) => norm(x).replace(/[^A-Z0-9]/g, "");
     const apareceu = (v) => {
       const txt = naLinha(v).map((p) => p.t).join(" ");
-      if (/^\d+$/.test(passo.termo)) return digitosOcr(txt).includes(passo.termo.slice(-6));
-      const alvo = soLetras(passo.termo), lido = soLetras(txt);
+      const numero = /^\d+$/.test(passo.termo);
+      const alvo = numero ? passo.termo : soLetras(passo.termo), lido = numero ? digitosOcr(txt) : soLetras(txt);
       if (!alvo.length) return false;
-      // começo do nome; nome comprido pode ter rolado no campo e mostrar só o fim
-      return lido.includes(alvo.slice(0, Math.min(5, alvo.length))) || (alvo.length >= 10 && lido.includes(alvo.slice(-5)));
+      // nome comprido pode ter rolado no campo e mostrar só o fim (faltam MUITAS letras): vale o fim
+      if (!numero && alvo.length >= 10 && lido.length < alvo.length - 3) return lido.includes(alvo.slice(-5));
+      return termoInteiro(lido, alvo);
     };
     const escrever = async (apagar) => {
       if (modoTecla === "msg") { await teclasMsg(...Array(30).fill("back")); await textoMsg(passo.termo); return; }
@@ -407,7 +641,7 @@ export function executorTelaPdv({ ajudante = new AjudanteTela(), registrar = () 
       && Math.abs(p.x + (p.w || 0) / 2 - lupa.x) < 16 * e && Math.abs(p.y + p.h / 2 - lupa.y) < 22 * e);
     let digitou = false;
     let atual = t;
-    for (let tentativa = 0; tentativa < 2 && !digitou; tentativa++) {
+    for (let tentativa = 0; tentativa < 3 && !digitou; tentativa++) {
       const naBusca = naLinha(atual).map((p) => String(p.t)).join(" ");
       const aberta = naBusca.length > 0 || xNaLupa(atual);
       if (aberta) await clicar(lupa.x + 300 * e, lupa.y);
@@ -430,7 +664,7 @@ export function executorTelaPdv({ ajudante = new AjudanteTela(), registrar = () 
     await digitar("enter");
     if (passo.kg != null) {
       t = await esperarTela((x) => x.tela.tela === "quantidade" || x.tela.tela === "aviso", 3500, 120);
-      if (t && t.tela.tela === "aviso") await falharAntesDeSalvar(t.tela.aviso === "etiquetadora" ? `O PDV+ recusou o código ${passo.termo} (etiqueta de balança).` : `O PDV+ não encontrou o produto "${passo.termo}".`);
+      if (t && t.tela.tela === "aviso") return avisoDaBusca(t);
       if (!t) await falharAntesDeSalvar(`O teclado de peso do ${passo.nome} não abriu.`);
       // PDV+ 20.5.2: o diálogo de quantidade tem teclado NA TELA (1-9, 00, 0, ⌫, CANCELAR, CONFIRMAR) e ignora
       // os números do teclado do computador (só o "apagar" funcionava). O robô clica nos botões da tela, todos
@@ -454,21 +688,48 @@ export function executorTelaPdv({ ajudante = new AjudanteTela(), registrar = () 
         }
       }
       if (!certo) await falharAntesDeSalvar(`O peso ${passo.mostra} kg não apareceu certo no PDV+.`);
+      // CONFIRMAR: o diálogo fecha em ~0,5 s (trilhas de 10/12). Ainda aberto 3 s depois, com o peso certo = o
+      // clique se perdeu (o item só entra quando o diálogo fecha): clica de novo, uma vez.
       const conf = acharTexto(tDialogo, "CONFIRMAR");
-      if (conf) await clicar(conf.cx, conf.cy); else await teclas("enter");
-      await pausa(200);
-      t = await esperarTela((x) => x.tela.tela === "comanda" || x.tela.tela === "aviso", 3000, 120);
-      if (!t || t.tela.tela !== "comanda") await falharAntesDeSalvar(`O PDV+ não aceitou o peso do ${passo.nome}.`);
+      for (let k = 0; k < 2; k++) {
+        if (conf) await clicar(conf.cx, conf.cy); else await teclas("enter");
+        await pausa(200);
+        t = await esperarTela((x) => x.tela.tela === "comanda" || x.tela.tela === "aviso", 3000, 120);
+        if (t) break;
+        const ainda = await ler();
+        if (!(ainda.tela.tela === "quantidade" && acharTexto(ainda, passo.mostra))) { t = ainda; break; }
+        anotar("confirmar-de-novo", { peso: passo.mostra });
+      }
+      if (!t || !naComanda(t, numero)) await falharAntesDeSalvar(`O PDV+ não aceitou o peso do ${passo.nome}.`);
+      if (conta.total != null && passo.valor > 0) { const r = await esperarTotal(t, conta.total); t = r.t; await conferirTotal(r, passo, conta); }
     } else {
       await pausa(300);
       t = await ler();
-      if (t.tela.tela === "aviso") await falharAntesDeSalvar(t.tela.aviso === "etiquetadora" ? `O PDV+ recusou o código ${passo.termo} (etiqueta de balança).` : `O PDV+ não encontrou o produto "${passo.termo}".`);
+      // NÃO dar Enter de novo se o termo continuar na busca: no PDV+ 20.6.0 a busca às vezes fica aberta com o
+      // código mesmo depois de o produto entrar (trilha de 10/12 13:47, comanda 4) — o 2º Enter lançaria 2 vezes.
+      if (t.tela.tela === "aviso") return avisoDaBusca(t);
       if (t.tela.tela === "quantidade") {
         // produto que pede quantidade (não deveria, para bebida): confirma 1
         const conf = acharTexto(t, "CONFIRMAR");
         if (conf) await clicar(conf.cx, conf.cy); else await teclas("enter");
         await pausa(200);
         t = await esperarTela((x) => x.tela.tela === "comanda", 3000, 120) || t;
+      }
+      if (conta.total != null && passo.valor > 0 && t.tela.tela === "comanda") {
+        let r = await esperarTotal(t, conta.total);
+        // total parado e o termo ainda na busca = o Enter se perdeu (o produto NÃO entrou): Enter de novo, uma vez.
+        // Só com o total como prova: sem ele, um 2º Enter lançaria 2 vezes (a busca às vezes fica aberta, ver acima)
+        if (r.total != null && r.total < conta.total + 0.005 && naComanda(r.t, numero) && apareceu(r.t)) {
+          anotar("enter-de-novo", { termo: passo.termo, total: r.total });
+          await teclas("enter");
+          await pausa(300);
+          const t2 = await ler();
+          if (t2.tela.tela === "aviso") return avisoDaBusca(t2);
+          r = await esperarTotal(t2, conta.total);
+        }
+        t = r.t;
+        if (t.tela.tela === "aviso") return avisoDaBusca(t);
+        await conferirTotal(r, passo, conta);
       }
     }
     return t;
@@ -530,64 +791,24 @@ export function executorTelaPdv({ ajudante = new AjudanteTela(), registrar = () 
       try { t = await irParaLista(); }
       catch (e) { if (e instanceof ErroRobo) throw e; throw new ErroRobo("Não consegui ler a tela do PDV+: " + e.message, { nadaLancado: true }); }
 
-      // abrir a comanda: clica no campo, digita e CONFERE que o número apareceu no campo antes do Enter
+      // abrir a comanda: clica no campo, digita, CONFERE no campo, Enter e confere o título (abrirComanda)
       progresso(0.14, "digitando o número da comanda");
-      let digitou = false;
-      // PDV+ 20.5.2: o campo Identificador ignora texto unicode; só teclas (VK). Se o SendInput não chegar,
-      // manda as teclas por MENSAGEM direto na janela do Flutter (como o clique "msg").
-      // Teclas de verdade primeiro (a busca de produto e o peso só funcionam com elas). "Por mensagem" é só a
-      // reserva para o número da comanda e NÃO fica guardada para os próximos lançamentos.
-      modoTecla = "real";
-      const jeitos = [[modoClique, "campo", "real"], [modoClique === "msg" ? "real" : "msg", "campo", "real"],
-        [modoClique, "campo", "msg"], ["msg", "rotulo", "msg"]];
-      const tLista = t, e0 = tLista.janela.escala || 1;
-      const campoY = tLista.tela.campo.cy;
-      // conferência do número lendo só a faixa do campo Identificador (rápido); o OCR da janela do PDV+ não pega
-      // outra janela por cima. Depois do Enter o robô ainda confere que abriu a comanda CERTA.
-      const regiaoCampo = { x: 0, y: Math.round(campoY - tLista.janela.y - 34 * e0), w: tLista.janela.w, h: Math.round(68 * e0) };
-      for (let tentativa = 0; tentativa < jeitos.length && !digitou; tentativa++) {
-        const [modo, onde, jeitoTecla] = jeitos[tentativa];
-        const alvo = onde === "campo" ? tLista.tela.campo : (acharTexto(tLista, "Identificador") || tLista.tela.campo);
-        await clicar(alvo.cx, alvo.cy, modo);
-        await pausa(120);
-        if (tentativa > 0) { try { const q = await aj.cmd({ cmd: "teclado" }); if (q.ok) anotar("teclado", { quem: q.quem }); } catch {} }
-        const digitos = String(numero).split("");
-        // apagar: SEMPRE por tecla de verdade. O "apagar" por mensagem não funciona no Flutter: na reserva por
-        // mensagem o número antigo ficava no campo e o novo era somado ("11" + "11" = "1111", foto de 09/12 21h).
-        const apagar = Array(tentativa === 0 ? 6 : 10).fill("back");
-        if (jeitoTecla === "msg") {
-          try { await teclas(...apagar); } catch (e) { anotar("apagar-falhou", { erro: e.message }); }   // PDV+ sem foco: segue só por mensagem
-          await teclasMsg(...digitos);
-        }
-        else await teclas(...apagar, ...digitos);
-        await pausa(120);
-        const v = await ler(regiaoCampo);
-        // confere só as palavras na altura do campo (o cursor no fim sai como |, I, l ou 1: ver numeroNoCampo)
-        const naFaixa = (v.linhas || []).flatMap((l) => l.p || []).filter((p) => Math.abs(p.y + p.h / 2 - campoY) < 40 * e0);
-        digitou = numeroNoCampo(naFaixa, numero);
-        if (!digitou) anotar("numero-nao-apareceu", { tentativa, modo, tecla: jeitoTecla, textos: (v.linhas || []).map((l) => l.t).join(" | ").slice(0, 120) });
-        else {
-          if (modo !== modoClique) { anotar("modo-clique", { de: modoClique, para: modo }); modoClique = modo; }
-          if (jeitoTecla !== modoTecla) { anotar("modo-tecla", { de: modoTecla, para: jeitoTecla }); modoTecla = jeitoTecla; }
-        }
-      }
-      if (!digitou) throw new ErroRobo(`Digitei a comanda ${numero}, mas o número não apareceu no campo Identificador do PDV+.`, { nadaLancado: true });
-      await digitar("enter");                 // por mensagem o Enter do campo Identificador funciona
+      comandaAberta = null;
+      t = await abrirComanda(numero, t);
       modoTecla = "real";                     // dentro da comanda (busca, peso, salvar): só teclas de verdade
-      await pausa(250);
-      t = await esperarTela((x) => (x.tela.tela === "comanda" && x.tela.numero === numero) || x.tela.tela === "aviso", 6000, 120);
-      if (!t) await falharAntesDeSalvar(`A comanda ${numero} não abriu.`);
-      if (t.tela.tela === "aviso") { await fecharAviso(t); await falharAntesDeSalvar(`O PDV+ diz que a comanda ${numero} não existe.`); }
 
       progresso(0.25, "comanda aberta");
       // categoria "Todos" (a busca só procura na categoria marcada)
       const todos = acharTexto(t, "Todos");
       if (todos) { await clicar(todos.cx, todos.cy); await pausa(150); }
 
+      // total da comanda ao abrir: cada item tem que somar o valor dele (ver conferirTotal)
+      const conta = { total: totalDaTela(t) };
+      anotar("total-inicial", { total: conta.total });
       try {
         for (let k = 0; k < passos.length; k++) {
           progresso(0.28 + 0.52 * k / passos.length, `lançando ${passos[k].nome}${passos[k].kg != null ? " " + passos[k].mostra + " kg" : ""} (${k + 1}/${passos.length})`);
-          t = await lancarPasso(passos[k], numero, t);   // reaproveita a última leitura (não lê a tela de novo à toa)
+          t = await lancarPasso(passos[k], numero, t, false, conta);   // reaproveita a última leitura (não lê a tela de novo à toa)
         }
       } catch (e) {
         if (e instanceof ErroRobo) throw e;
@@ -608,6 +829,19 @@ export function executorTelaPdv({ ajudante = new AjudanteTela(), registrar = () 
       }
       await pausa(200);
       t = await esperarTela((x) => x.tela.tela === "lista", 8000, 150);
+      if (!t) {
+        // salvar leva ≤ 1 s (trilhas de 10/12). Ainda na MESMA comanda 8 s depois, com o botão Salvar na tela e
+        // sem "salvando/aguarde" = o clique se perdeu: clica de novo, uma vez. O banco confere depois (se tivesse
+        // salvado 2 vezes, a conferência acusa e o pedido fica em dúvida).
+        const ainda = await ler();
+        const b = acharTexto(ainda, "Salvar") || acharTexto(ainda, "CTRL+S");
+        if (naComanda(ainda, numero) && b && !acharTexto(ainda, "Salvando") && !acharTexto(ainda, "Aguarde") && !acharTexto(ainda, "Carregando")) {
+          anotar("salvar-de-novo", {});
+          await clicar(b.cx, b.cy);
+          await pausa(200);
+          t = await esperarTela((x) => x.tela.tela === "lista", 8000, 150);
+        }
+      }
       if (!t) throw new ErroRobo(`Apertei CTRL+S na comanda ${numero}, mas o PDV+ não voltou para a lista. Confira a comanda.`, { nadaLancado: false, pausar: true });
       registrar("robo-pdv", { comanda: numero, passos: passos.length });
     },

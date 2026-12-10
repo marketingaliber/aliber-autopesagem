@@ -566,9 +566,12 @@ while ($true) {
       }
       "teclasmsg" {
         if ($h -eq [IntPtr]::Zero) { throw (Sem-Pdv) }
+        $alvoMsg = [AliberTela]::VistaFlutter($h)
         foreach ($t in $c.lista) {
           $k = ([string]$t).ToLower()
-          if ($k -match '^[0-9]$') { [AliberTela]::TeclaMensagem($h, [uint16](0x30 + [int]$k), [char]$k) }
+          # digito: so WM_CHAR. Com WM_KEYDOWN junto, o PDV+ 20.6.0 recebia o digito 2 vezes ("1" virou "11",
+          # foto de 10/12 13:47): o laco de mensagens do Flutter (TranslateMessage) cria outro WM_CHAR do KEYDOWN.
+          if ($k -match '^[0-9]$') { [void][AliberTela]::PostMessage($alvoMsg, 0x0102, [IntPtr][int][char]$k, [IntPtr]1); Start-Sleep -Milliseconds 40 }
           elseif ($k -eq "back") { [AliberTela]::TeclaMensagem($h, [uint16]0x08, [char]8) }
           elseif ($k -eq "enter") { [AliberTela]::TeclaMensagem($h, [uint16]0x0D, [char]13) }
           else { throw "Tecla por mensagem nao suportada: $t" }

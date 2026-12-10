@@ -9,35 +9,56 @@ function linha(texto, x, y) {
 }
 const perto = (x, y, a, b, raio = 22) => Math.abs(x - a) <= raio && Math.abs(y - b) <= raio;
 
+/** Sorteio com semente (mulberry32): o mesmo cenário se repete igual para investigar uma falha do backtest. */
+export function sorteio(semente) {
+  let a = (Number(semente) >>> 0) || 1;
+  return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+
 export class PdvFalso {
-  constructor({ comandas = [1, 2, 3, 5, 12], produtos = [], tela = "lista", aberto = true } = {}) {
+  constructor({ comandas = [1, 2, 3, 5, 12], produtos = [], tela = "lista", aberto = true, semente = null } = {}) {
     this.comandas = new Set(comandas);
     this.produtos = produtos;           // { nome, barras, kg:boolean, categoria }
     this.tela = tela; this.anterior = null; this.numero = null;
     this.busca = { aberta: false, texto: "" }; this.foco = null; this.selecionado = false;
     this.categoria = "Todos"; this.itens = []; this.salvos = {}; this.digitos = "1000";
+    this.campo = "";                    // texto no campo Identificador (pode sobrar texto de antes: bipada que caiu)
     this.aberto = aberto; this.log = [];
+    // manias de PC de verdade (backtest): perdeTecla/perdeClique = chance de o Flutter perder a tecla/o clique
+    this.rng = semente == null ? Math.random : sorteio(semente);
+    this.perdeTecla = 0; this.perdeClique = 0;
   }
+
+  perdeu(chance) { return chance > 0 && this.rng() < chance; }
 
   aviso(t) { this.anterior = this.tela; this.tela = "aviso"; this.textoAviso = t; }
 
   // campo Identificador como o OCR do PC lê: cursor no fim ("|" ou "1"); umComoI = o "1" do PDV+ sai como "I"
-  // (Galpão 09/12 21h: "11" + cursor lido "III")
-  textoCampo() {
-    const cursor = this.cursorComoUm ? (this.umComoI ? "I" : "1") : this.cursorNoOcr ? "|" : "";
+  // (Galpão 09/12 21h: "11" + cursor lido "III"). umSozinhoSome (Galpão 10/12, PDV+ 20.6.0): um "1" SOZINHO no
+  // campo (traço fino + cursor) não sai no OCR — "Identificador | Buscar"; umVisivelEm = escala em que aparece.
+  textoCampo(escala) {
+    if (this.umSozinhoSome && this.campo === "1" && !((escala || 1.5) >= (this.umVisivelEm || Infinity))) return "";
+    const cursor = this.foco !== "id" ? "" : this.cursorComoUm ? (this.umComoI ? "I" : "1") : this.cursorNoOcr ? "|" : "";
     return (this.umComoI ? this.campo.replace(/1/g, "I") : this.campo) + cursor;
   }
 
-  ocr() {
+  ocr(escala) {
     // carregando = N leituras de "Carregando atendimento..." (1 linha só) depois do Enter que abre a comanda
     if (this.carregandoRestante > 0) { this.carregandoRestante--; return [linha("Carregando atendimento...", 520, 330)]; }
     const L = [];
     const titulo = (t) => L.push(linha(t, 90, 60));
     if (this.tela === "inicio") { L.push(linha("Aliber Sistema", 266, 66)); L.push(linha("Vendas", 286, 126)); L.push(linha("Totais em caixa", 676, 126)); L.push(linha("Caixa Comandas Delivery Estoque Produtos", 288, 412)); }
-    if (this.tela === "lista" || (this.tela === "aviso" && this.anterior === "lista")) { titulo("Comandas"); if (this.foco === "id" && this.campo) { L.push(linha("Identificador", 54, 100)); L.push(linha(this.textoCampo(), 54, 124)); } else L.push(linha("Identificador", 54, 120));  L.push(linha("Buscar", 1192, 120)); }
+    if (this.tela === "lista" || (this.tela === "aviso" && this.anterior === "lista")) {
+      titulo("Comandas");
+      // com texto no campo o rótulo "Identificador" sobe para a borda (foto de 10/12); o texto fica no meio
+      if (this.campo) { L.push(linha("Identificador", 54, 100)); const t = this.textoCampo(escala); if (t) L.push(linha(t, 54, 124)); }
+      else L.push(linha("Identificador", 54, 120));
+      L.push(linha("Buscar", 1192, 120));
+    }
     const naComanda = ["comanda", "quantidade", "descartar"].includes(this.tela) || (this.tela === "aviso" && this.anterior === "comanda");
     if (naComanda) {
-      titulo(`Comanda ${this.numero}`);
+      // umTituloSome: o "1" do título também some (PDV+ 20.6.0?) = só "Comanda"; aparece com a foto em 3x
+      titulo(this.umTituloSome && this.numero === 1 && !((escala || 1.5) >= 3) ? "Comanda" : `Comanda ${this.numero}`);
       // PDV+ 20.5.2 no PC do Galpão: o OCR não lê o "1x" (semUmX)
       if (!this.busca.aberta) { if (!this.semUmX) L.push(linha("1x", 512, 108)); }
       else {
@@ -49,6 +70,11 @@ export class PdvFalso {
       }
       L.push(linha("Todos Adicionais Bebidas Geral", 70, 162));
       if (this.itens.length) L.push(linha("Itens vendidos", 746, 72));
+      // painel da direita (foto de 09/12): Subtotal / Total com o valor (itens salvos + novos)
+      if (!this.semTotal) {
+        const total = [...(this.salvos[this.numero] || []), ...this.itens].reduce((x, i) => x + this.precoDe(i.nome) * i.qtd, 0);
+        L.push(linha("Subtotal", 746, 600)); L.push(linha("Total", 746, 640)); L.push(linha("R$ " + total.toFixed(2).replace(".", ","), 1150, 640));
+      }
       L.push(linha("CTRL+S - Salvar", 802, 676));
     }
     if (this.tela === "quantidade") {
@@ -60,6 +86,8 @@ export class PdvFalso {
     if (this.tela === "aviso") { L.push(linha("Ops!", 534, 330)); L.push(linha(this.textoAviso, 534, 376)); L.push(linha("OK", 745, 428)); }
     return L;
   }
+
+  precoDe(nome) { const p = this.produtos.find((x) => x.nome === nome); return p && Number(p.preco) > 0 ? Number(p.preco) : 0; }
 
   achar(termo) {
     const t = termo.trim();
@@ -86,7 +114,9 @@ export class PdvFalso {
     if (this.tela === "comanda" && this.busca.aberta && this.foco === "busca" && k === "back") { this.busca.texto = this.selecionado ? "" : this.busca.texto.slice(0, -1); this.selecionado = false; return; }
     if (this.tela === "comanda" && this.busca.aberta && this.foco === "busca" && /^\d$/.test(k)) { this.busca.texto = (this.selecionado ? "" : this.busca.texto) + k; this.selecionado = false; return; }
     if (this.tela === "lista" && k === "enter" && this.foco === "id") {
-      const n = Number(this.campo);
+      // o PDV+ lê o número (comanda_config.numero é INTEGER): "008" do cartão abre a comanda 8 (visto em 09/12);
+      // semZeros = PDV+ que NÃO aceitasse zeros na frente (para testar a reserva do robô)
+      const n = /^\d+$/.test(this.campo) && !(this.semZeros && /^0/.test(this.campo)) ? Number(this.campo) : NaN;
       if (!this.comandas.has(n)) return this.aviso("Comanda não encontrada.");
       this.tela = "comanda"; this.numero = n; this.itens = []; this.busca = { aberta: false, texto: "" }; this.campo = "";
       this.carregandoRestante = this.carregando || 0; return;
@@ -98,7 +128,12 @@ export class PdvFalso {
         if (p === "etiquetadora") return this.aviso("Balança etiquetadora não habilitada nas configurações.");
         if (!p) return this.aviso("Nenhum produto encontrado.");
         if (p.kg) { this.produtoQtd = p; this.digitos = "1000"; this.tela = "quantidade"; return; }
-        this.itens.push({ nome: p.nome, qtd: 1 }); this.busca = { aberta: false, texto: "" }; this.foco = null;
+        this.itens.push({ nome: p.nome, qtd: 1 });
+        if (this.perdeu(this.enterDobra || 0)) { this.itens.push({ nome: p.nome, qtd: 1 }); this.log.push("enter dobrou"); }   // PDV+ que registra o Enter 2 vezes
+        // buscaFicaAberta: PDV+ 20.6.0 (trilha 10/12 13:47, comanda 4) — o produto entrou, mas a busca continuou
+        // aberta com o código (um 2º Enter lançaria de novo); senão a busca fecha sozinha
+        if (this.buscaFicaAberta) return;
+        this.busca = { aberta: false, texto: "" }; this.foco = null;
       }
     }
   }
@@ -128,7 +163,7 @@ export class PdvFalso {
     }
     if (this.tela === "aviso") { if (perto(x, y, 754, 436, 25)) this.tela = this.anterior; return; }
     if (this.tela === "inicio" && (perto(x, y, 393, 386, 30) || perto(x, y, 393, 420, 40))) { this.tela = "lista"; return; }
-    if (this.tela === "lista" && y > 105 && y < 152 && x < 1100) { this.foco = "id"; this.campo = this.campo || ""; return; }
+    if (this.tela === "lista" && y > 95 && y < 152 && x < 1100) { this.foco = "id"; return; }
     if (this.tela === "descartar" && perto(x, y, 950, 694, 70)) { this.itens = []; this.tela = "lista"; this.foco = null; return; }
     if (this.tela === "comanda") {
       if (perto(x, y, 45, 68)) { if (this.itens.length) { this.tela = "descartar"; } else { this.tela = "lista"; this.foco = null; } return; }
@@ -150,18 +185,20 @@ export class PdvFalso {
           case "frente": return { ok: true };
           // coberto > 0: outra janela por cima do PDV+ nas próximas N leituras (texto dela no lugar do PDV+)
           case "ocr": if (pdv.coberto > 0) { pdv.coberto--; return { ok: true, janela: { x: 18, y: 41, w: 1264, h: 679, escala: 1 }, linhas: [linha("Criar Procurar Projetos Plugins Fixados", 40, 90), linha("Aliber PDV 8", 40, 130), linha("Skill 8 PDV+", 40, 170)] }; }
-          { let linhas = pdv.ocr();
+          { let linhas = pdv.ocr(c.escala);
             // desembrulha = como o robo.ps1 até 09/12: 1 linha vinha como objeto e 0 linhas como null
             if (pdv.desembrulha) linhas = linhas.length === 0 ? null : linhas.length === 1 ? linhas[0] : linhas;
             return { ok: true, janela: { x: 18, y: 41, w: 1264, h: 679, escala: 1 }, linhas }; }
-          case "clicar": pdv.clicar(c.x, c.y); return { ok: true };
-          case "cliques": for (const q of c.lista) pdv.clicar(q.x, q.y); return { ok: true };
+          case "clicar": if (!pdv.perdeu(pdv.perdeClique)) pdv.clicar(c.x, c.y); else pdv.log.push(`perdeu clique ${c.x},${c.y}`); return { ok: true };
+          case "cliques": for (const q of c.lista) { if (!pdv.perdeu(pdv.perdeClique)) pdv.clicar(q.x, q.y); else pdv.log.push(`perdeu clique ${q.x},${q.y}`); } return { ok: true };
           // semInput = PC onde o SendInput não chega no PDV+ (caso do PC de teste 09/12): só mensagens funcionam
-          case "teclas": if (!pdv.semInput) for (const k of c.lista) pdv.tecla(k); return { ok: true };
-          case "texto": if (!pdv.semInput) pdv.texto(c.t); return { ok: true };
+          case "teclas": if (!pdv.semInput) for (const k of c.lista) { if (!pdv.perdeu(pdv.perdeTecla)) pdv.tecla(k); else pdv.log.push("perdeu tecla " + k); } return { ok: true };
+          case "texto": if (!pdv.semInput) pdv.texto(pdv.perdeTecla ? [...c.t].filter(() => !pdv.perdeu(pdv.perdeTecla)).join("") : c.t); return { ok: true };
           // como no PDV+ de verdade: por mensagem só o caractere entra (WM_CHAR); "apagar" não funciona e, dentro
-          // da comanda, o Enter da busca não escolhe o produto (no campo Identificador o Enter funciona)
-          case "teclasmsg": for (const k of c.lista) { if (k === "back") continue; if (k === "enter" && pdv.tela !== "lista") continue; pdv.tecla(k); } return { ok: true };
+          // da comanda, o Enter da busca não escolhe o produto (no campo Identificador o Enter funciona).
+          // msgDobra = robo.ps1 até a 0.2.9 (WM_KEYDOWN + WM_CHAR) no PDV+ 20.6.0: cada dígito entrava 2 vezes
+          // ("1" virou "11", foto de 10/12 13:47)
+          case "teclasmsg": for (const k of c.lista) { if (k === "back") continue; if (k === "enter" && pdv.tela !== "lista") continue; pdv.tecla(k); if (pdv.msgDobra && /^\d$/.test(k)) pdv.tecla(k); } return { ok: true };
           case "textomsg": pdv.texto(c.t); return { ok: true };
           case "teclado": return { ok: true, quem: "frente=pdv_mais/FLUTTER_RUNNER_WIN32_WINDOW foco=FLUTTERVIEW" };
         }

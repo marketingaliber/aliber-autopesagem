@@ -10,7 +10,7 @@ import { Fila } from "../core/fila.js";
 import { Robo, ErroRobo, confere, esperado, conferenciaPdv } from "../core/robo.js";
 import { MontadorTeclado, separarCodigos } from "../core/leitor.js";
 import { lerCatalogo, itensDaComanda, tipoImagem } from "../core/pdv.js";
-import { executorTelaPdv, reconhecer, termoBusca, passosDoPedido, botoesQuantidade, normalizarOcr, numeroNoCampo, AjudanteTela } from "../core/telapdv.js";
+import { executorTelaPdv, reconhecer, termoBusca, passosDoPedido, botoesQuantidade, normalizarOcr, numeroNoCampo, textoDoCampo, totalDaTela, termoInteiro, AjudanteTela } from "../core/telapdv.js";
 import { PdvFalso } from "./pdvfalso.js";
 import { gerarRelatorio } from "../core/relatorio.js";
 import { Servico, ganchoDeveLigar } from "../core/servico.js";
@@ -44,10 +44,10 @@ function pesar(b, fluxo, kg, ms) {
   return fluxo.tick();
 }
 
-function montar(extra = {}) {
+function montar(extra = {}, { pedidoDaComanda } = {}) {
   const b = balancaFalsa();
   const prato = new Prato(b, { acomodacaoMs: 500, estabilidadeMs: 1500, minLeituras: 3 });
-  const fila = [], pendentes = [];
+  const fila = [], pendentes = [], registro = [];
   const cat = {
     produtos: new Map([["7894900011517", { codigo: "900", nome: "COCA-COLA LATA", preco: 6 }], ["7891991000833", { codigo: "901", nome: "GUARANA LATA", preco: 5.5 }]]),
     kg: { codigo: "500", nome: "SELF SERVICE KG", preco: 69.9 },
@@ -57,8 +57,10 @@ function montar(extra = {}) {
     catalogo: { produto: (c) => cat.produtos.get(c) || null, comanda: (n) => n <= 100, produtoKg: () => cat.kg },
     enfileirar: (p) => { fila.push(p); return "F" + fila.length; },
     guardarPendente: (p) => { pendentes.push(p); return "P" + pendentes.length; },
+    pedidoDaComanda: pedidoDaComanda || (() => null),
+    registrar: (ev, d) => registro.push([ev, d]),
   });
-  return { b, prato, fluxo, fila, pendentes, cat };
+  return { b, prato, fluxo, fila, pendentes, cat, registro };
 }
 
 /* ---------------- balança e leitor ---------------- */
@@ -112,7 +114,7 @@ teste("Prato > comanda", () => {
 teste("Prato > bebidas > comanda (bebida repetida soma)", () => {
   const { b, fluxo, fila } = montar();
   pesar(b, fluxo, 0.4, 3500); pesar(b, fluxo, null, 300);
-  fluxo.codigo("7894900011517"); fluxo.codigo("7894900011517"); fluxo.codigo("7891991000833");
+  fluxo.codigo("7894900011517"); andar(1300); fluxo.codigo("7894900011517"); andar(1300); fluxo.codigo("7891991000833");
   const e = fluxo.estado();
   assert.equal(e.bebidas.length, 2); assert.equal(e.bebidas[0].qtd, 2);
   assert.equal(e.total, Math.round((0.4 * 69.9 + 12 + 5.5) * 100) / 100);
@@ -229,13 +231,78 @@ teste("Bebida só entra por EAN-13 (pedido do dono, 10/12); EAN-8 só com a opç
   e = fluxo.codigo("7894900011517"); assert.equal(e.bebidas.length, 1, "EAN-13 do cadastro entra normal");
 });
 
-teste("Comanda bipada com o prato ainda na balança: registra quando retirar", () => {
+teste("Cliente fazendo errado (10/12): leitura dupla do leitor conta 1 vez; bipar de novo de verdade conta 2", () => {
+  const { fluxo, registro } = montar();
+  fluxo.codigo("7894900011517"); andar(150); fluxo.codigo("7894900011517");        // leitor leu 2 vezes
+  assert.equal(fluxo.estado().bebidas[0].qtd, 1);
+  assert.ok(registro.some(([ev]) => ev === "bipada-repetida"));
+  andar(1300); fluxo.codigo("7894900011517");                                        // 2ª lata de verdade
+  assert.equal(fluxo.estado().bebidas[0].qtd, 2);
+  fluxo.codigo("12"); andar(100); const e = fluxo.codigo("12");                     // comanda bipada 2 vezes seguidas
+  assert.equal(e.fase, "concluido"); assert.equal(e.comanda, 12);
+});
+
+teste("Cliente fazendo errado (10/12): bipa a comanda de novo depois de registrar = mostra como está o pedido dela", () => {
+  let situacao = "aguardando";
+  const { b, fluxo, fila } = montar({}, { pedidoDaComanda: (n) => (n === 1 && fila.length ? { status: situacao } : null) });
+  pesar(b, fluxo, 0.3, 3500); pesar(b, fluxo, null, 300);
+  let e = fluxo.codigo("001");
+  assert.equal(e.fase, "concluido"); assert.equal(fila.length, 1);
+  andar(1500); e = fluxo.codigo("001");                        // ainda no "Registrado!"
+  assert.equal(e.cor, "ok"); assert.match(e.frase, /Comanda 1 já registrada/); assert.match(e.detalhe, /sendo lançado/);
+  assert.equal(fila.length, 1, "não cria pedido novo");
+  situacao = "erro"; andar(5000); e = fluxo.codigo("001");
+  assert.equal(e.cor, "aviso"); assert.match(e.frase, /pedido recebido/); assert.match(e.detalhe, /atendente/);
+  situacao = "conferido"; andar(5000); e = fluxo.codigo("001");
+  assert.match(e.frase, /já registrada/); assert.match(e.detalhe, /ANTES da comanda/);
+  andar(5000); e = fluxo.codigo("7");                           // outra comanda sem pedido recente: regra de sempre
+  assert.equal(e.frase, "Primeiro pese o prato");
+});
+
+teste("Cliente fazendo errado (10/12): comanda bipada com o peso estabilizando = guarda e fecha quando o peso registra", () => {
+  const { b, fluxo, fila } = montar();
+  let e = pesar(b, fluxo, 0.45, 600);
+  assert.equal(e.fase, "pesando");
+  e = fluxo.codigo("9");
+  assert.equal(e.cor, "ok"); assert.match(e.frase, /Comanda 9 recebida/); assert.equal(fila.length, 0);
+  e = pesar(b, fluxo, 0.45, 2500);
+  assert.equal(e.fase, "concluido"); assert.equal(fila.length, 1); assert.equal(fila[0].comanda, 9); assert.equal(fila[0].prato.liquidoKg, 0.45);
+  andar(5000); e = pesar(b, fluxo, 0.45, 300);
+  assert.equal(e.frase, "Retire o prato da balança", "prato registrado continua travado até sair");
+  e = pesar(b, fluxo, null, 300); assert.equal(e.fase, "inicio"); assert.equal(fila.length, 1);
+  // tirou o prato antes do peso: a comanda guardada não vale (nada é lançado)
+  andar(5000); fluxo.tick();
+  const m = montar();
+  pesar(m.b, m.fluxo, 0.5, 600); m.fluxo.codigo("9");
+  e = pesar(m.b, m.fluxo, null, 300);
+  assert.equal(e.fase, "inicio"); assert.equal(m.fila.length, 0); assert.match(e.frase, /saiu antes de pesar/);
+  m.fluxo.codigo("7894900011517"); andar(1000); e = m.fluxo.codigo("10");          // depois: bebida + comanda normal
+  assert.equal(e.fase, "concluido"); assert.equal(m.fila[0].comanda, 10); assert.equal(m.fila[0].prato, null);
+});
+
+teste("Cliente fazendo errado (10/12): bipou a comanda e não tirou o prato = vai para a comanda (não vira pendente)", () => {
+  const { b, fluxo, fila, pendentes } = montar();
+  pesar(b, fluxo, 0.6, 3500);
+  let e = fluxo.codigo("15");
+  assert.equal(e.fase, "concluido");
+  e = pesar(b, fluxo, 0.6, 21000);                              // 21 s parado com o prato em cima
+  assert.equal(pendentes.length, 0); assert.equal(fila.length, 1); assert.equal(fila[0].comanda, 15);
+  andar(5000); e = pesar(b, fluxo, 0.6, 600);
+  assert.equal(e.frase, "Retire o prato da balança", "o mesmo prato não é pesado de novo");
+  assert.equal(fila.length, 1);
+});
+
+teste("Comanda bipada com o prato ainda na balança: fecha na hora; bebida do próximo da fila não entra nela", () => {
+  // backtest de 10/12 (semente 186): o pedido só fechava quando o prato saía e a bebida bipada pelo próximo
+  // cliente nesse meio tempo ia para a comanda de quem já tinha bipado
   const { b, fluxo, fila } = montar();
   pesar(b, fluxo, 0.45, 3500);
   let e = fluxo.codigo("33");
-  assert.equal(e.fase, "retire"); assert.match(e.detalhe, /comanda 33/); assert.equal(fila.length, 0);
-  e = pesar(b, fluxo, null, 300);
-  assert.equal(e.fase, "concluido"); assert.equal(fila[0].comanda, 33);
+  assert.equal(e.fase, "concluido"); assert.equal(fila.length, 1); assert.equal(fila[0].comanda, 33);
+  andar(500); e = fluxo.codigo("7894900011517");            // próximo cliente bipa uma bebida (prato ainda em cima)
+  assert.equal(fila[0].bebidas.length, 0, "a bebida NÃO entra na comanda 33");
+  e = pesar(b, fluxo, null, 300); andar(1000); e = fluxo.codigo("40");
+  assert.equal(fila.length, 2); assert.equal(fila[1].comanda, 40); assert.equal(fila[1].bebidas[0].codigo, "900");
 });
 
 teste("Inatividade sem comanda: prato vira pendente, bebida solta é descartada", () => {
@@ -251,9 +318,9 @@ teste("Inatividade sem comanda: prato vira pendente, bebida solta é descartada"
 
 teste("Mesmo prato parado não é pesado duas vezes; dois pratos iguais = dois pedidos", () => {
   const { b, fluxo, fila } = montar();
-  pesar(b, fluxo, 0.5, 3500); fluxo.codigo("1");          // comanda com prato ainda na balança
-  pesar(b, fluxo, 0.5, 5000);                              // continua parado lá
-  assert.equal(fila.length, 0);
+  pesar(b, fluxo, 0.5, 3500); fluxo.codigo("1");          // comanda com prato ainda na balança: fecha na hora
+  pesar(b, fluxo, 0.5, 5000);                              // continua parado lá: não pesa de novo
+  assert.equal(fila.length, 1);
   pesar(b, fluxo, null, 300); assert.equal(fila.length, 1);
   andar(5000); fluxo.tick();
   pesar(b, fluxo, 0.5, 3500); pesar(b, fluxo, null, 300); fluxo.codigo("2");
@@ -264,12 +331,26 @@ teste("Prato novo com o anterior esperando comanda: bloqueia até bipar", () => 
   const { b, fluxo, fila } = montar();
   pesar(b, fluxo, 0.5, 3500); pesar(b, fluxo, null, 300);
   let e = pesar(b, fluxo, 0.7, 3500);
-  assert.equal(e.fase, "comanda"); assert.match(e.frase, /prato anterior/);
+  assert.equal(e.fase, "comanda"); assert.match(e.frase, /prato anterior/i); assert.match(e.detalhe, /0,500 kg é seu\?/);
   e = fluxo.codigo("4");                                   // resolve o anterior
   assert.equal(fila[0].prato.liquidoKg, 0.5);
   andar(5000);
   e = pesar(b, fluxo, 0.7, 3500);
   assert.equal(e.fase, "retire"); assert.equal(e.prato.liquidoKg, 0.7);
+});
+
+teste("Cliente fazendo errado (10/12): saiu sem bipar e o próximo pôs o prato = em 8 s o anterior vai para o atendente", () => {
+  // antes: o próximo da fila via "Bipe a comanda do prato anterior", bipava a DELE e pagava o prato do outro
+  const { b, fluxo, fila, pendentes } = montar();
+  pesar(b, fluxo, 0.5, 3500); pesar(b, fluxo, null, 300);  // cliente A pesou, tirou e foi embora sem bipar
+  let e = pesar(b, fluxo, 0.8, 5000);                       // cliente B põe o prato
+  assert.equal(e.fase, "comanda"); assert.match(e.detalhe, /Não é\? Aguarde/); assert.ok(e.restanteS <= 8);
+  e = pesar(b, fluxo, 0.8, 4000);                           // passou dos 8 s
+  assert.equal(pendentes.length, 1); assert.equal(pendentes[0].prato.liquidoKg, 0.5);
+  e = pesar(b, fluxo, 0.8, 3500);
+  assert.equal(e.fase, "retire"); assert.equal(e.prato.liquidoKg, 0.8);
+  pesar(b, fluxo, null, 300); e = fluxo.codigo("22");
+  assert.equal(fila.length, 1); assert.equal(fila[0].comanda, 22); assert.equal(fila[0].prato.liquidoKg, 0.8, "B paga só o prato dele");
 });
 
 teste("Tirou o prato antes de estabilizar: nada é registrado", () => {
@@ -496,6 +577,42 @@ teste("Robô: banco não confirmou = dúvida", async () => {
   assert.equal(f.get(id).status, "duvida"); assert.match(f.get(id).erro, /500/);
 });
 
+teste("Backtest (10/12): as sementes que acharam furos continuam sem violação + 200 cenários do quiosque", async () => {
+  const { simularQuiosque } = await import("./backtest.js");
+  const nowAntes = Date.now;
+  try {
+    // 46: troca rápida de prato na Prix 3 (prato novo nunca pesado) | 186: bebida do próximo na comanda de quem
+    // já bipou | 51299/301928: quadro do prato saindo virava "pesando" | 401577: quadro velho depois de soltar a trava
+    for (const s of [46, 186, 51299, 301928, 401577, ...Array.from({ length: 200 }, (_, i) => 900000 + i)]) {
+      const r = simularQuiosque(s);
+      assert.deepEqual(r.v, [], `semente ${s}`);
+    }
+  } finally { Date.now = nowAntes; }
+});
+
+teste("Robô: erro seguro tenta 5 vezes (30 s, 30 s, 2 min, 5 min) e pausa de PDV+ fechado se desfaz sozinha", async () => {
+  const f = new Fila(pasta());
+  const id = f.adicionar({ comanda: 3, prato: null, bebidas: [{ codigo: "1", qtd: 1 }] });
+  let n = 0, pausar = true;
+  const robo = new Robo({ fila: f, conferencia: conferenciaSimuladaTeste(), executor: { async lancar() { n++; throw new ErroRobo("O PDV+ não está aberto neste computador.", { nadaLancado: true, pausar }); } } });
+  await robo.ciclo();
+  assert.equal(n, 1); assert.equal(f.get(id).status, "erro"); assert.ok(robo.pausado);
+  assert.ok(robo.estado().retomaEmS > 0, "mostra quando tenta de novo");
+  andar(61000); pausar = false;
+  await robo.ciclo();                                            // retomou sozinho e já repetiu (passou 30 s)
+  assert.equal(robo.pausado, null); assert.equal(n, 2);
+  for (const espera of [31000, 121000, 301000]) { andar(espera); await robo.ciclo(); }
+  assert.equal(n, 5); assert.equal(f.get(id).tentativas, 5);
+  andar(3600000); await robo.ciclo();
+  assert.equal(n, 5, "depois de 5 tentativas só o atendente"); assert.equal(f.get(id).status, "erro");
+  // dúvida (pode ter lançado) NUNCA se desfaz sozinha
+  const f2 = new Fila(pasta());
+  f2.adicionar({ comanda: 4, prato: null, bebidas: [{ codigo: "1", qtd: 1 }] });
+  const r2 = new Robo({ fila: f2, conferencia: conferenciaSimuladaTeste(), executor: { async lancar() { throw new ErroRobo("parou no meio", { nadaLancado: false }); } } });
+  await r2.ciclo(); andar(3600000); await r2.ciclo();
+  assert.ok(r2.pausado); assert.equal(r2.estado().retomaEmS, null);
+});
+
 teste("Robô: comanda em fechamento no caixa = espera (nada lançado)", async () => {
   let lancou = false;
   const conf = conferenciaPdv(() => "x", { ler: async () => ({ aberta: true, emFechamento: true, itens: [] }) });
@@ -618,6 +735,153 @@ teste("Robô PDV+ (Galpão 09/12 21h): comanda 11 com o '1' lido como 'I' ('11|'
   for (const t of ["Comanda 11", "Comanda II", "Comanda Il", "Comanda 1 1", "Comanda ll", "Comanda 11 Aberta"]) assert.equal(titulo(t).numero, 11, t);
   assert.equal(titulo("Comanda 6 Bar").numero, 6); assert.equal(titulo("Comanda 1").numero, 1);
   assert.notEqual(titulo("COMANDAS").tela, "comanda", "título da lista não é comanda");
+});
+
+const AGUA = { nome: "Água Mineral sem gás - R$5", barras: "7894900530001", categoria: "Águas" };
+const tresAguas = (comanda) => ({ comanda, prato: null, bebidas: [{ codigo: "129", lido: AGUA.barras, nome: AGUA.nome, qtd: 3 }] });
+const aguas = (n) => Array.from({ length: n }, () => ({ nome: AGUA.nome, qtd: 1 }));
+const galpao = (pdv) => { pdv.umComoI = true; pdv.cursorComoUm = true; pdv.semUmX = true; pdv.qtdSemTeclado = true; return pdv; };
+
+teste("Robô PDV+ (Galpão 10/12 13:47): comanda 1 — o '1' sozinho no campo não sai no OCR = Enter conferido pelo título", async () => {
+  // erro real: "Digitei a comanda 1, mas o número não apareceu no campo Identificador do PDV+." O "1" ESTAVA no
+  // campo (traço fino + cursor = nada no OCR: "Identificador | Buscar"); na reserva por mensagem virava "11"
+  const casos = [
+    { nome: "1 some sempre (Enter sem ver, título confere)", aj: (p) => { p.umSozinhoSome = true; }, cegas: true },
+    { nome: "1 aparece na foto 3x", aj: (p) => { p.umSozinhoSome = true; p.umVisivelEm = 3; }, cegas: false },
+    { nome: "1 some + robo.ps1 antigo dobrando por mensagem", aj: (p) => { p.umSozinhoSome = true; p.msgDobra = true; }, cegas: true },
+    { nome: "1 some + título 'Comanda' sem número (lido em 3x)", aj: (p) => { p.umSozinhoSome = true; p.umTituloSome = true; }, cegas: true },
+    { nome: "SendInput não chega: só por mensagem (sem dobrar)", aj: (p) => { p.umSozinhoSome = true; p.semInput = true; }, cegas: true, semInput: true },
+  ];
+  for (const c of casos) {
+    const pdv = galpao(new PdvFalso({ produtos: [...PRODUTOS, AGUA], comandas: [1, 2, 3, 4, 11] }));
+    c.aj(pdv);
+    const ex = executorTelaPdv({ ajudante: pdv.ajudante(), fator: 0.01 });
+    if (c.semInput) {
+      // por mensagem só o número da comanda entra: a busca de produto precisa de tecla de verdade (para com segurança)
+      const e = await comTempoReal(() => ex.lancar(tresAguas(1)).then(() => null, (x) => x));
+      assert.ok(e instanceof ErroRobo && e.nadaLancado, c.nome); assert.deepEqual(pdv.salvos, {}, c.nome); assert.equal(pdv.tela, "lista", c.nome);
+      assert.ok(ex.ultimaTrilha().some((p) => p.passo === "enter-sem-ver"), c.nome + ": abriu a comanda 1 por mensagem");
+      continue;
+    }
+    await comTempoReal(() => ex.lancar(tresAguas(1)));
+    assert.deepEqual(pdv.salvos, { 1: aguas(3) }, c.nome);
+    assert.equal(ex.ultimaTrilha().some((p) => p.passo === "enter-sem-ver"), c.cegas, c.nome + ": Enter sem ver");
+    assert.equal(pdv.tela, "lista", c.nome);
+  }
+  // robo.ps1 antigo dobrando + SendInput bloqueado: nunca abre comanda errada, para com segurança
+  const pdv = galpao(new PdvFalso({ produtos: [...PRODUTOS, AGUA], comandas: [1, 11, 111] }));
+  pdv.umSozinhoSome = true; pdv.msgDobra = true; pdv.semInput = true;
+  const ex = executorTelaPdv({ ajudante: pdv.ajudante(), fator: 0.01 });
+  const e = await comTempoReal(() => ex.lancar(tresAguas(1)).then(() => null, (x) => x));
+  assert.ok(e instanceof ErroRobo); assert.equal(e.nadaLancado, true); assert.deepEqual(pdv.salvos, {});
+  assert.match(e.message, /Digitei a comanda 1, mas o número não apareceu/);
+  // conferência do campo: zeros na frente valem ("008" do cartão = 8), cursor no fim continua valendo
+  const p = (...ts) => ts.map((t, i) => ({ t, x: i * 10 }));
+  assert.ok(numeroNoCampo(p("001"), 1)); assert.ok(numeroNoCampo(p("OOI"), 1)); assert.ok(numeroNoCampo(p("008|"), 8)); assert.ok(numeroNoCampo(p("0081"), 8));
+  assert.ok(!numeroNoCampo(p("00"), 1)); assert.ok(!numeroNoCampo(p("0"), 1)); assert.equal(textoDoCampo(p("Identificador", "Buscar")), "");
+  // título: "ComandaI" colado = 1; "Comanda" sem número dentro da comanda (botão Salvar) = comanda sem número;
+  // "Comanda" sem o Salvar = título da lista com o "s" comido
+  const tela = (...ls) => reconhecer({ janela: { x: 0, y: 0, escala: 1 }, linhas: ls.map(([t, y]) => ({ t, p: [{ t: t.split(" ")[0], x: 72, y, w: 120, h: 22 }] })) });
+  assert.equal(tela(["ComandaI", 15], ["CTRL+S - Salvar", 600]).numero, 1);
+  assert.equal(tela(["Comandal", 15], ["CTRL+S - Salvar", 600]).numero, 1);
+  assert.deepEqual([tela(["Comanda", 15], ["CTRL+S - Salvar", 600]).tela, tela(["Comanda", 15], ["CTRL+S - Salvar", 600]).semNumero], ["comanda", true]);
+  assert.equal(tela(["Comanda", 15], ["Identificador", 60], ["Buscar", 60]).tela, "lista");
+  assert.equal(tela(["COMANDAS", 15], ["Identificador", 60]).tela, "lista");
+  assert.notEqual(tela(["Comanda Lista", 15], ["CTRL+S - Salvar", 600]).numero, 1);
+});
+
+teste("Robô PDV+: tecla perdida no número (11 virou 1) = abre a comanda errada, sai SEM salvar e lança na certa", async () => {
+  const pdv = galpao(new PdvFalso({ produtos: [...PRODUTOS, AGUA], comandas: [1, 11] }));
+  pdv.umSozinhoSome = true;
+  const aj = pdv.ajudante(); const cmd0 = aj.cmd; let perdeu = false;
+  // 1ª vez que o robô digita "1 1" no campo, o Flutter perde um "1"
+  aj.cmd = async (c) => { if (!perdeu && c.cmd === "teclas" && c.lista.join("").endsWith("11")) { perdeu = true; return cmd0({ ...c, lista: c.lista.slice(0, -1) }); } return cmd0(c); };
+  const ex = executorTelaPdv({ ajudante: aj, fator: 0.01 });
+  await comTempoReal(() => ex.lancar(tresAguas(11)));
+  assert.deepEqual(pdv.salvos, { 11: aguas(3) }, "nada na comanda 1");
+  assert.ok(ex.ultimaTrilha().some((p) => p.passo === "abriu-errado"));
+});
+
+teste("Robô PDV+: sobra de bipada no campo Identificador (13 números) = apaga tudo na 1ª tentativa", async () => {
+  const pdv = galpao(new PdvFalso({ produtos: [...PRODUTOS, AGUA], comandas: [4] }));
+  pdv.campo = "7894900530001";
+  const ex = executorTelaPdv({ ajudante: pdv.ajudante(), fator: 0.01 });
+  await comTempoReal(() => ex.lancar(tresAguas(4)));
+  assert.deepEqual(pdv.salvos, { 4: aguas(3) });
+  assert.ok(!ex.ultimaTrilha().some((p) => p.passo === "numero-nao-apareceu"), "conferiu de primeira");
+});
+
+teste("Robô PDV+: cliques perdidos (Todos, CONFIRMAR do peso, Salvar) = repete com segurança, sem lançar 2 vezes", async () => {
+  const perder = (pdv, aj, quando) => { const cmd0 = aj.cmd; const ja = new Set(); aj.cmd = async (c) => { const k = quando(c); if (k && !ja.has(k)) { ja.add(k); pdv.log.push("perdido " + k); return { ok: true }; } return cmd0(c); }; return aj; };
+  // CONFIRMAR do teclado de peso (x 768) e o botão Salvar (y 676)
+  for (const [nome, quando] of [["CONFIRMAR", (c) => c.cmd === "clicar" && Math.abs(c.x - 768) < 30 && Math.abs(c.y - 606) < 30 && "confirmar"],
+    ["Salvar", (c) => c.cmd === "clicar" && c.y > 660 && c.y < 692 && c.x > 790 && "salvar"]]) {
+    const pdv = galpao(new PdvFalso({ produtos: [...PRODUTOS, AGUA], comandas: [5] }));
+    const ex = executorTelaPdv({ ajudante: perder(pdv, pdv.ajudante(), quando), fator: 0.01 });
+    await comTempoReal(() => ex.lancar(pedidoPdv()));
+    assert.deepEqual(pdv.salvos[5], [{ nome: "ALMOÇO", qtd: 0.452 }, { nome: "FANTA 2L - R$17", qtd: 1 }, { nome: "FANTA 2L - R$17", qtd: 1 }], nome);
+    assert.ok(pdv.log.some((l) => l.startsWith("perdido ")), nome + ": o clique foi mesmo perdido");
+  }
+  // clique em "Todos" perdido com a categoria "Bebidas" marcada: ALMOÇO não aparece na busca -> clica em Todos e repete
+  const pdv = galpao(new PdvFalso({ produtos: [...PRODUTOS, AGUA], comandas: [5] }));
+  pdv.categoria = "Bebidas";
+  const ex = executorTelaPdv({ ajudante: perder(pdv, pdv.ajudante(), (c) => c.cmd === "clicar" && Math.abs(c.x - 92) < 25 && Math.abs(c.y - 170) < 25 && "todos"), fator: 0.01 });
+  await comTempoReal(() => ex.lancar(pedidoPdv()));
+  assert.deepEqual(pdv.salvos[5], [{ nome: "ALMOÇO", qtd: 0.452 }, { nome: "FANTA 2L - R$17", qtd: 1 }, { nome: "FANTA 2L - R$17", qtd: 1 }]);
+  assert.ok(ex.ultimaTrilha().some((p) => p.passo === "produto-nao-achado-repete"));
+});
+
+teste("Robô PDV+ 20.6.0: busca continua aberta com o código depois que a bebida entra = não lança 2 vezes", async () => {
+  const pdv = galpao(new PdvFalso({ produtos: [...PRODUTOS, AGUA], comandas: [4] }));
+  pdv.buscaFicaAberta = true;
+  const ex = executorTelaPdv({ ajudante: pdv.ajudante(), fator: 0.01 });
+  await comTempoReal(() => ex.lancar({ comanda: 4, prato: { codigo: "130", nome: "ALMOÇO", liquidoKg: 1.506 }, bebidas: [{ codigo: "129", lido: AGUA.barras, nome: AGUA.nome, qtd: 2 }] }));
+  assert.deepEqual(pdv.salvos[4], [{ nome: "ALMOÇO", qtd: 1.506 }, ...aguas(2)]);
+});
+
+teste("Robô PDV+: o TOTAL da comanda confere cada item (Enter perdido = Enter de novo; entrou 2 vezes = sai sem salvar)", async () => {
+  const COM_PRECO = [{ ...PRODUTOS[0], preco: 59.9 }, { ...AGUA, preco: 5 }];
+  const ped = { comanda: 4, prato: { codigo: "130", nome: "ALMOÇO", liquidoKg: 0.5, valor: 29.95 }, bebidas: [{ codigo: "129", lido: AGUA.barras, nome: AGUA.nome, preco: 5, qtd: 2 }] };
+  // 1) o Flutter perde o Enter da busca da 2ª água: o total não sobe -> o robô dá o Enter de novo (uma vez)
+  {
+    const pdv = galpao(new PdvFalso({ produtos: COM_PRECO, comandas: [4] }));
+    pdv.buscaFicaAberta = true;
+    const aj = pdv.ajudante(); const cmd0 = aj.cmd; let enters = 0;
+    aj.cmd = async (c) => { if (c.cmd === "teclas" && c.lista.length === 1 && c.lista[0] === "enter" && pdv.tela === "comanda" && pdv.busca.texto === AGUA.barras && ++enters === 2) { pdv.log.push("enter perdido"); return { ok: true }; } return cmd0(c); };
+    const ex = executorTelaPdv({ ajudante: aj, fator: 0.01 });
+    await comTempoReal(() => ex.lancar(ped));
+    assert.deepEqual(pdv.salvos[4], [{ nome: "ALMOÇO", qtd: 0.5 }, ...aguas(2)]);
+    assert.ok(ex.ultimaTrilha().some((p) => p.passo === "enter-de-novo"));
+  }
+  // 2) o PDV+ registra o Enter 2 vezes: o total sobe o dobro -> sai sem salvar (nada lançado, tenta de novo depois)
+  {
+    const pdv = galpao(new PdvFalso({ produtos: COM_PRECO, comandas: [4] }));
+    pdv.enterDobra = 1;
+    const ex = executorTelaPdv({ ajudante: pdv.ajudante(), fator: 0.01 });
+    const e = await comTempoReal(() => ex.lancar(ped).then(() => null, (x) => x));
+    assert.ok(e instanceof ErroRobo); assert.equal(e.nadaLancado, true); assert.match(e.message, /mais de uma vez/);
+    assert.deepEqual(pdv.salvos, {}); assert.equal(pdv.tela, "lista");
+  }
+  // 3) sem total na tela (ou item sem preço): segue como antes
+  {
+    const pdv = galpao(new PdvFalso({ produtos: COM_PRECO, comandas: [4] }));
+    pdv.semTotal = true;
+    const ex = executorTelaPdv({ ajudante: pdv.ajudante(), fator: 0.01 });
+    await comTempoReal(() => ex.lancar(ped));
+    assert.deepEqual(pdv.salvos[4], [{ nome: "ALMOÇO", qtd: 0.5 }, ...aguas(2)]);
+  }
+  // termo da busca inteiro: letra trocada pelo OCR passa, letra perdida (tecla) não
+  assert.ok(termoInteiro("ALMOCODIADESEMANAI", "ALMOCODIADESEMANA")); assert.ok(termoInteiro("ALMOCOOIADESEMANA", "ALMOCODIADESEMANA"));
+  assert.ok(!termoInteiro("ALMOODIADESEMANA", "ALMOCODIADESEMANA")); assert.ok(!termoInteiro("ALMOCODIADESMAA", "ALMOCODIADESEMANA"));
+  assert.ok(termoInteiro("78949005300011", "7894900530001")); assert.ok(!termoInteiro("789490053001", "7894900530001"));
+  // leitura do total como o OCR do PC lê (Subtotal não confunde)
+  const w = (t, x, y) => ({ t, x, y, w: t.length * 9, h: 16 });
+  const tela = (...ps) => ({ janela: { escala: 1 }, linhas: ps.map((p) => ({ t: p.t, p: [p] })) });
+  assert.equal(totalDaTela(tela(w("Subtotal", 914, 663), w("RS", 1515, 663), w("9,00", 1540, 663), w("Total", 914, 726), w("R$", 1512, 726), w("0,00", 1540, 726))), 0);
+  assert.equal(totalDaTela(tela(w("Total", 914, 726), w("RS", 1500, 726), w("90,21", 1530, 726))), 90.21);
+  assert.equal(totalDaTela(tela(w("Total", 914, 726), w("R$", 1490, 726), w("1.234,56", 1515, 726))), 1234.56);
+  assert.equal(totalDaTela(tela(w("Total", 914, 726), w("0.00", 1540, 727))), 0);
+  assert.equal(totalDaTela(tela(w("Subtotal", 914, 663), w("9,00", 1540, 663))), null);
 });
 
 teste("Robô PDV+ (Galpão 09/12 15h): 'Carregando atendimento' (1 linha) depois do Enter não quebra o robô", async () => {

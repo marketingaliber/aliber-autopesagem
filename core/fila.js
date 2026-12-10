@@ -64,6 +64,16 @@ export class Fila {
     return i;
   }
 
+  /** Último pedido (não descartado) da comanda feito há menos de `dentroMs`: o quiosque mostra como ele está. */
+  ultimoDaComanda(numero, dentroMs = 10 * 60000) {
+    const limite = Date.now() - dentroMs;
+    for (let k = this.itens.length - 1; k >= 0; k--) {
+      const i = this.itens[k];
+      if (i.comanda === numero && i.status !== "descartado" && Date.parse(i.criadoEm) >= limite) return { id: i.id, status: i.status, criadoEm: i.criadoEm };
+    }
+    return null;
+  }
+
   /** Próximo para o robô: o mais antigo aguardando. */
   proximo() { return this.itens.find((i) => i.status === "aguardando") || null; }
 

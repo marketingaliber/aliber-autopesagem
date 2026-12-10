@@ -48,19 +48,43 @@ export class Prato {
   saiu(st) {
     if (st.estado === "sem-resposta") return null;
     if (st.semLeitura) return "certo";
+    // Prix 3 (muda com o prato vazio): o prato saindo manda 1-2 quadros CAINDO e a balança cala. Calada por pouco
+    // mais de 1 s logo depois de um quadro bem abaixo do prato registrado = o prato saiu. Com a espera de 2,5 s, um
+    // prato novo posto antes disso (troca rápida de prato) era tomado pelo anterior, ainda travado, e NUNCA era
+    // pesado (backtest de 10/12, semente 46). Falha de comunicação com o prato parado não passa: o último quadro
+    // seria o peso do próprio prato, não um quadro caindo.
+    if (this.travada && this.ultimo && st.estado === "ok" && !st.mandaVazio && st.kg != null && st.idadeMs != null) {
+      const curto = Math.max(1000, 2 * (this.balanca.buracoMaxMs?.() || 600));
+      if (st.idadeMs >= curto && st.kg < 0.6 * (this.ultimo.brutoKg || 0)) { this.quadroVelho = Date.now() - st.idadeMs; return "certo"; }
+    }
     if (st.estado === "vazia") return "certo";
     if (st.estado === "ok") return st.kg < this.minimoKg() ? "certo" : null;
     if (st.estado === "negativo") return "tara";
     return null;
   }
 
+  /**
+   * Soltou a trava pelo "quadro caindo + balança calada" (ver saiu): esse último quadro (o prato no meio do
+   * caminho) NÃO é um prato novo — a balança conta como vazia até chegar um quadro novo. Sem isso o quadro velho
+   * virava "pesando" e a comanda bipada naquela hora ia para o prato do PRÓXIMO cliente (backtest, semente 401577).
+   */
+  semQuadroVelho(st) {
+    if (this.quadroVelho == null) return st;
+    const em = st.idadeMs != null ? Date.now() - st.idadeMs : null;
+    if (em != null && Math.abs(em - this.quadroVelho) <= 2) return { ...st, semLeitura: true };
+    this.quadroVelho = null;
+    return st;
+  }
+
   /** Atualiza as travas. Chamar a cada leitura e periodicamente. */
   acompanhar(st = this.balanca.status()) {
+    st = this.semQuadroVelho(st);
     const temPeso = st.estado === "instavel" || (st.estado === "ok" && !st.semLeitura && st.kg >= this.minimoKg());
     if (temPeso && !this.carregadaDesde) this.carregadaDesde = Date.now();
     if (!temPeso && st.estado !== "ilegivel") this.carregadaDesde = 0;
     const r = this.saiu(st);
     if (r) this.travada = false;
+    if (r && this.quadroVelho != null) { st = this.semQuadroVelho(st); this.carregadaDesde = 0; }
     if (r === "tara") this.alertaTara = true;
     if (this.alertaTara && (st.semLeitura || st.estado === "vazia" || (st.estado === "ok" && st.kg < this.minimoKg()))) this.alertaTara = false;
     return st;

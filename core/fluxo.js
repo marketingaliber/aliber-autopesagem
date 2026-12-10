@@ -19,6 +19,12 @@ export const PADRAO_FLUXO = {
   comandaMaxDigitos: 4,    // código só com números e até N dígitos = comanda; mais que isso = produto
   comandaPrefixo: "",      // se os cartões de comanda tiverem prefixo no código de barras (ex.: "CMD")
   aceitarEan8: false,      // produto bipado: só EAN-13 (pedido do dono, 10/12); true = aceita também EAN-8 (8 dígitos)
+  repeticaoMs: 800,        // o MESMO código de novo em menos que isso = leitura dupla do leitor (ignora). Bipadas de
+                           // verdade da mesma bebida no Galpão vieram com 1,3 s ou mais (registro de 10/12)
+  recenteMin: 10,          // comanda bipada sem nada novo: mostra a situação do pedido dela feito nesses minutos
+  bloqueioS: 8,            // prato novo na balança com o prato anterior esperando a comanda: em quantos segundos o
+                           // anterior vai para o atendente (pendente) e o novo é pesado. Pode ser OUTRO cliente: quem
+                           // saiu sem bipar não pode fazer o próximo da fila esperar 20 s (nem pagar o prato dele)
 };
 
 /**
@@ -61,9 +67,12 @@ export class Fluxo {
    * catalogo:  { produto(codigo) -> {codigo,nome,preco}|null, comanda(numero) -> true|false|null, produtoKg() -> {codigo,nome,preco}|null }
    *            comanda() devolve null quando não dá para saber (banco indisponível): o robô confere depois.
    * enfileirar(pedido) -> id       guardarPendente(pedido) -> id
+   * pedidoDaComanda(numero, desdeMs) -> { status } | null: o último pedido dessa comanda (para a mensagem de quem
+   *            bipa a comanda de novo depois de registrar — o cliente vai fazer tudo errado, 10/12)
    */
-  constructor({ prato, catalogo, enfileirar, guardarPendente, cfg = {}, agora = () => Date.now(), registrar = () => {} }) {
-    Object.assign(this, { prato, catalogo, enfileirar, guardarPendente, agora, registrar });
+  constructor({ prato, catalogo, enfileirar, guardarPendente, pedidoDaComanda = () => null, cfg = {}, agora = () => Date.now(), registrar = () => {} }) {
+    Object.assign(this, { prato, catalogo, enfileirar, guardarPendente, pedidoDaComanda, agora, registrar });
+    this.ultimoCodigo = null;      // { texto, em }: leitura dupla do leitor
     this.cfg = { ...PADRAO_FLUXO, ...cfg };
     this.zerar();
   }
@@ -71,6 +80,7 @@ export class Fluxo {
   configurar(cfg) { this.cfg = { ...PADRAO_FLUXO, ...cfg }; }
 
   zerar() {
+    this.bloqueadoDesde = 0;
     this.fase = "inicio";          // inicio | pesando | retire | comanda | concluido
     this.pedido = { prato: null, bebidas: [], comanda: null };
     this.aviso = null;             // { texto, detalhe, cor, ate }
@@ -81,19 +91,29 @@ export class Fluxo {
   }
 
   tocar() { this.ultimaAtividade = this.agora(); }
-  avisar(texto, detalhe = "", cor = "aviso") { this.aviso = { texto, detalhe, cor, ate: this.agora() + this.cfg.avisoMs }; this.adicionado = null; }
+  /** soNaFase: aviso que só faz sentido nessa fase (ex.: "Comanda recebida, aguarde o peso" some quando o peso registra). */
+  avisar(texto, detalhe = "", cor = "aviso", { soNaFase = null } = {}) { this.aviso = { texto, detalhe, cor, soNaFase, ate: this.agora() + this.cfg.avisoMs }; this.adicionado = null; }
   temAlgo() { return !!(this.pedido.prato || this.pedido.bebidas.length); }
 
   /** Chamar a cada leitura da balança e a cada ~250 ms. */
   tick() {
     const agora = this.agora();
     const sit = this.sit = this.prato.situacao();
-    if (this.aviso && agora > this.aviso.ate) this.aviso = null;
+    if (this.aviso && (agora > this.aviso.ate || (this.aviso.soNaFase && this.aviso.soNaFase !== this.fase))) this.aviso = null;
     if (this.fase === "concluido" && agora > this.concluido.ate) this.zerar(), this.sit = sit;
 
     const naBalanca = sit.estado === "estabilizando" || sit.estado === "estavel";
-    // prato novo enquanto o pedido anterior (com prato) ainda espera a comanda: não pesa até resolver
+    // prato novo enquanto o pedido anterior (com prato) ainda espera a comanda: não pesa até resolver (regra do
+    // dono). Mas pode ser OUTRO cliente (o anterior saiu sem bipar): o anterior vira pendente em `bloqueioS` s
+    // (não nos 20 s de sempre) e o prato novo é pesado — ninguém paga o prato de outro por engano
     const bloqueado = naBalanca && this.fase === "comanda" && !!this.pedido.prato;
+    if (bloqueado && !this.bloqueadoDesde) this.bloqueadoDesde = agora;
+    if (!bloqueado) this.bloqueadoDesde = 0;
+    if (bloqueado && agora - this.bloqueadoDesde > (this.cfg.bloqueioS ?? 8) * 1000) {
+      this.registrar("prato-anterior-sem-comanda", { kg: this.pedido.prato.liquidoKg });
+      this.expirar();
+      return this.tick();
+    }
 
     if (naBalanca && !bloqueado) {
       if (this.fase === "concluido") { this.zerar(); this.sit = sit; }
@@ -101,8 +121,18 @@ export class Fluxo {
       if (this.fase === "pesando" && sit.estado === "estavel") this.registrarPrato();
     }
     if (this.fase === "pesando" && !naBalanca && sit.estado !== "problema") {
-      // tirou o prato antes de estabilizar
+      // tirou o prato antes de estabilizar (comanda bipada enquanto pesava não vale sem o prato)
       this.fase = this.pedido.bebidas.length ? "comanda" : "inicio";
+      if (this.pedido.comanda && !this.pedido.prato) {
+        // com bebidas: a comanda fecha o pedido das bebidas (o "prato" pode ter sido só um quadro da balança
+        // enquanto o prato anterior saía — backtest de 10/12, semente 51299: a bebida ficava para o próximo cliente)
+        // ...mas só as bebidas que JÁ estavam quando a comanda foi bipada (bebida bipada depois pode ser do próximo
+        // da fila — semente 301928)
+        const unidades = this.pedido.bebidas.reduce((t, b) => t + b.qtd, 0);
+        if (unidades && unidades === this.pedido.bebidasNaComanda) { this.tocar(); this.concluir(); return this.estado(); }
+        this.pedido.comanda = null;
+        this.avisar("O prato saiu antes de pesar", "Coloque o prato de novo e espere o peso.");
+      }
       this.tocar();
     }
     if (this.fase === "retire" && !this.prato.travada && sit.estado !== "problema") {
@@ -125,13 +155,24 @@ export class Fluxo {
     this.pedido.prato = { liquidoKg: c.liquidoKg, brutoKg: c.brutoKg, codigo: p.codigo, nome: p.nome, precoKg: p.preco, valor: r2(c.liquidoKg * p.preco), em: c.em };
     this.registrar("prato", this.pedido.prato);
     this.fase = "retire";
+    if (this.aviso?.soNaFase === "pesando") this.aviso = null;
     this.tocar();
+    // comanda bipada enquanto o peso estabilizava: o pedido fecha agora (o prato fica travado até sair)
+    if (this.pedido.comanda) this.concluir();
   }
 
   /** Um código lido pelo leitor (comanda ou produto). */
   codigo(texto) {
     const c = classificar(texto, this.cfg);
     if (!c) return this.estado();
+    // leitura dupla: o mesmo código de novo logo em seguida (leitor que lê 2 vezes, dedo que bipa 2 vezes) não
+    // conta de novo — uma bebida a mais na comanda só o atendente tira
+    const agora = this.agora(), ult = this.ultimoCodigo;
+    this.ultimoCodigo = { texto: c.texto, em: agora };
+    if (ult && ult.texto === c.texto && agora - ult.em < (this.cfg.repeticaoMs ?? 800)) {
+      this.registrar("bipada-repetida", { texto: c.texto, ms: agora - ult.em });
+      return this.estado();
+    }
     this.tocar();
     if (this.fase === "concluido") this.zerar();
     if (c.tipo === "invalido") { this.avisar("Código não reconhecido", c.texto, "erro"); return this.estado(); }
@@ -142,13 +183,31 @@ export class Fluxo {
     }
 
     if (c.tipo === "comanda") {
-      if (!this.temAlgo()) { this.avisar("Primeiro pese o prato", "ou bipe a bebida. A comanda vem por último."); return this.estado(); }
-      if (this.fase === "pesando") { this.avisar("Aguarde o peso estabilizar", "Depois bipe a comanda."); return this.estado(); }
+      const pesando = this.fase === "pesando";
+      if (!this.temAlgo() && !pesando) {
+        // comanda bipada de novo depois de registrar (ou com o pedido ainda sendo lançado): diz como está o pedido
+        // dela em vez de "pese o prato" — o cliente bipava a comanda várias vezes achando que precisava (10/12)
+        const r = this.pedidoDaComanda(c.numero, (this.cfg.recenteMin ?? 10) * 60000);
+        if (r) {
+          this.registrar("comanda-repetida", { comanda: c.numero, status: r.status });
+          if (r.status === "erro" || r.status === "duvida") this.avisar(`Comanda ${c.numero}: pedido recebido`, "Um atendente vai conferir. Pode ir!", "aviso");
+          else if (r.status === "conferido") this.avisar(`Comanda ${c.numero} já registrada ✓`, "Para pedir mais: pese o prato ou bipe a bebida ANTES da comanda.", "ok");
+          else this.avisar(`Comanda ${c.numero} já registrada ✓`, "O pedido está sendo lançado. Pode ir!", "ok");
+          return this.estado();
+        }
+        this.avisar("Primeiro pese o prato", "ou bipe a bebida. A comanda vem por último.");
+        return this.estado();
+      }
       const existe = this.catalogo.comanda(c.numero);
       if (existe === false) { this.avisar(`Comanda ${c.numero} não encontrada`, "Confira o cartão ou chame um atendente.", "erro"); return this.estado(); }
       this.pedido.comanda = c.numero;
       this.registrar("comanda", c.numero);
-      if (this.fase !== "retire") this.concluir();
+      // bipou enquanto o peso estabilizava: guarda a comanda; o pedido fecha quando o prato for registrado
+      if (pesando) { this.pedido.bebidasNaComanda = this.pedido.bebidas.reduce((t, b) => t + b.qtd, 0); this.avisar(`Comanda ${c.numero} recebida`, "Aguarde o peso estabilizar e retire o prato.", "ok", { soNaFase: "pesando" }); return this.estado(); }
+      // fecha NA HORA, mesmo com o prato ainda na balança (ele fica travado até sair). Antes esperava o prato sair
+      // e, nesse meio tempo, a bebida bipada pelo próximo da fila entrava na comanda de quem já tinha bipado
+      // (backtest de 10/12, semente 186)
+      this.concluir();
       return this.estado();
     }
 
@@ -183,6 +242,9 @@ export class Fluxo {
   }
 
   expirar() {
+    // comanda já bipada (prato ainda na balança ou a balança não mostrou a saída): o cliente fez a parte dele,
+    // o pedido vai para a comanda — nunca vira pendente (a trava continua até o prato sair)
+    if (this.pedido.comanda && this.temAlgo()) { this.registrar("concluido-sem-retirar", this.pedido.comanda); this.concluir(); return; }
     if (this.pedido.prato) {
       const id = this.guardarPendente({ prato: this.pedido.prato, bebidas: this.pedido.bebidas.map((b) => ({ ...b })), criadoEm: new Date(this.agora()).toISOString() });
       this.registrar("pendente", id);
@@ -201,6 +263,7 @@ export class Fluxo {
       comanda: ped.comanda, prato: ped.prato, bebidas: ped.bebidas, total: totalDo(ped),
       pesoKg: s.liquidoKg ?? null, balanca: s.estado,
       restanteS: (this.fase === "retire" || this.fase === "comanda") ? Math.max(0, Math.ceil(this.cfg.inatividadeS - (this.agora() - this.ultimaAtividade) / 1000)) : null,
+      ...(this.bloqueadoDesde ? { restanteS: Math.max(0, Math.ceil((this.cfg.bloqueioS ?? 8) - (this.agora() - this.bloqueadoDesde) / 1000)) } : {}),
       adicionado: null,
     };
     switch (this.fase) {
@@ -217,7 +280,11 @@ export class Fluxo {
       case "comanda":
         out.frase = "Bipe sua comanda";
         out.detalhe = ped.prato ? "Quer bebida? Bipe antes da comanda" : "Pode bipar mais bebidas antes da comanda";
-        if ((s.estado === "estabilizando" || s.estado === "estavel") && ped.prato) { out.cor = "aviso"; out.frase = "Bipe a comanda do prato anterior"; out.detalhe = "Depois pese este prato"; }
+        if ((s.estado === "estabilizando" || s.estado === "estavel") && ped.prato) {
+          // pode ser outra pessoa: mostra o peso do prato anterior e diz o que fazer se não for dela
+          out.cor = "aviso"; out.frase = "Prato anterior sem comanda";
+          out.detalhe = `O prato de ${String(ped.prato.liquidoKg.toFixed(3)).replace(".", ",")} kg é seu? Bipe a comanda. Não é? Aguarde, já vamos pesar o seu.`;
+        }
         break;
       case "concluido": out.cor = "ok"; out.frase = "Registrado!"; out.comanda = this.concluido.comanda; out.total = this.concluido.total; out.detalhe = "Bom apetite"; break;
     }

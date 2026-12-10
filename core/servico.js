@@ -45,6 +45,7 @@ export class Servico extends EventEmitter {
       },
       enfileirar: (p) => this.fila.adicionar(p),
       guardarPendente: (p) => this.fila.guardarPendente(p),
+      pedidoDaComanda: (n, ms) => this.fila.ultimoDaComanda(n, ms),
       registrar: (ev, d) => dados.registrar(ev, d),
     });
     this.executorFixo = executor; this.conferenciaFixa = conferencia;
@@ -161,7 +162,7 @@ export class Servico extends EventEmitter {
     const recente = r.ultimo && Date.now() - r.ultimo.em < 90000 ? r.ultimo : null;
     let estado, texto, fracao = null;
     if (this.modoTecnico?.ligado) { estado = "tecnico"; texto = "Modo técnico ligado: o robô está esperando (Ctrl+Shift+M volta)"; }
-    else if (r.pausado) { estado = "erro"; texto = `Robô parado: ${r.pausado} — libere no painel (Ctrl+Shift+P)`; }
+    else if (r.pausado) { estado = "erro"; texto = r.retomaEmS != null ? `Robô parado: ${r.pausado} — tenta de novo sozinho em ${r.retomaEmS} s` : `Robô parado: ${r.pausado} — libere no painel (Ctrl+Shift+P)`; }
     else if (r.ocupado) { estado = "lancando"; texto = r.progresso?.texto || "Lançando…"; fracao = r.progresso?.fracao ?? null; }
     else if (r.esperandoQuiosque) { estado = "esperando"; texto = `Robô esperando: ${r.motivoEspera || "quiosque livre"}`; }
     else if ((c.aguardando || 0) > 0) { estado = "esperando"; texto = "Robô vai lançar o próximo pedido"; }

@@ -16,8 +16,13 @@ export class ErroRobo extends Error {
   constructor(msg, { nadaLancado = false, pausar = false } = {}) { super(msg); this.nadaLancado = nadaLancado; this.pausar = pausar; }
 }
 
-const TENTATIVAS_AUTO = 3;
-const ESPERA_REPETIR_MS = 30000;
+// Erro "seguro" (nada lançado) volta para a fila sozinho: 30 s, 30 s, 2 min e 5 min depois (5 tentativas em ~8 min;
+// antes eram 3 em 1 min e o robô "parava" com qualquer soluço do PDV+). Depois disso só o atendente.
+export const ESPERAS_REPETIR_MS = [30000, 30000, 120000, 300000];
+export const TENTATIVAS_AUTO = ESPERAS_REPETIR_MS.length + 1;
+// pausa por problema no computador (PDV+ fechado, em outra tela, como administrador...) com nada lançado: o robô
+// olha de novo sozinho depois desse tempo (antes ficava parado até alguém liberar no painel)
+export const RETOMAR_SOZINHO_MS = 60000;
 
 /** O que deve aparecer na comanda: [{ codigo, qtd }] (bebidas iguais somadas). */
 export function esperado(pedido) {
@@ -72,11 +77,15 @@ export class Robo {
 
   iniciar() { if (!this.timer) this.timer = setInterval(() => this.ciclo().catch((e) => this.registrar("robo-erro", e.message)), this.intervaloMs); }
   parar() { clearInterval(this.timer); this.timer = null; }
-  pausar(motivo) { this.pausado = motivo || "Pausado pelo atendente"; }
-  retomar() { this.pausado = null; }
+  /** sozinhoEmMs: pausa "segura" (nada lançado) que se desfaz sozinha; sem isso só o atendente libera. */
+  pausar(motivo, { sozinhoEmMs = 0 } = {}) { this.pausado = motivo || "Pausado pelo atendente"; this.retomaEm = sozinhoEmMs > 0 ? Date.now() + sozinhoEmMs : 0; }
+  retomar() { this.pausado = null; this.retomaEm = 0; }
   trocar({ executor, conferencia }) { if (executor) this.executor = executor; if (conferencia) this.conferencia = conferencia; }
 
-  estado() { return { ocupado: this.ocupado, pausado: this.pausado, atual: this.atual, ultimoErro: this.ultimoErro, modo: this.executor?.nome || "?", esperandoQuiosque: this.esperandoQuiosque, motivoEspera: this.esperandoQuiosque ? this.motivoEspera : null, progresso: this.progresso, ultimo: this.ultimo }; }
+  estado() {
+    const retomaEmS = this.pausado && this.retomaEm ? Math.max(0, Math.ceil((this.retomaEm - Date.now()) / 1000)) : null;
+    return { ocupado: this.ocupado, pausado: this.pausado, retomaEmS, atual: this.atual, ultimoErro: this.ultimoErro, modo: this.executor?.nome || "?", esperandoQuiosque: this.esperandoQuiosque, motivoEspera: this.esperandoQuiosque ? this.motivoEspera : null, progresso: this.progresso, ultimo: this.ultimo };
+  }
 
   /** Atendente mandou lançar agora (ignora a espera pelo quiosque livre, só para este pedido). */
   lancarAgora(id) { this.forcar = id; this.retomar(); }
@@ -85,13 +94,15 @@ export class Robo {
   reagendar() {
     const agora = Date.now();
     for (const i of this.fila.itens) {
-      if (i.status === "erro" && i.nadaLancado && i.tentativas < TENTATIVAS_AUTO && agora - Date.parse(i.atualizadoEm) > ESPERA_REPETIR_MS) {
+      const espera = ESPERAS_REPETIR_MS[Math.min(ESPERAS_REPETIR_MS.length - 1, Math.max(0, (i.tentativas || 1) - 1))];
+      if (i.status === "erro" && i.nadaLancado && i.tentativas < TENTATIVAS_AUTO && agora - Date.parse(i.atualizadoEm) > espera) {
         this.fila.marcar(i.id, "aguardando", { erro: null, ultimoErro: i.erro });
       }
     }
   }
 
   async ciclo() {
+    if (this.pausado && this.retomaEm && Date.now() >= this.retomaEm) { this.registrar("robo-retomou", { motivo: this.pausado }); this.retomar(); }
     if (this.ocupado || this.pausado) return;
     this.reagendar();
     const forcado = this.forcar ? this.fila.get(this.forcar) : null;
@@ -146,7 +157,7 @@ export class Robo {
       this.ultimoErro = e.message;
       this.ultimo = { ok: false, comanda: item.comanda, texto: `Comanda ${item.comanda}: ${e.message}`, em: Date.now() };
       this.registrar("robo-falhou", { id: item.id, comanda: item.comanda, tentativa: (item.tentativas || 0) + 1, erro: e.message, seguro, foto: e.foto || null, trilha: (e.trilha || []).slice(-60) });
-      if (e.pausar || !seguro) this.pausar(seguro ? e.message : `Pedido da comanda ${item.comanda} ficou em dúvida. Confira no PDV+ e libere o robô.`);
+      if (e.pausar || !seguro) this.pausar(seguro ? e.message : `Pedido da comanda ${item.comanda} ficou em dúvida. Confira no PDV+ e libere o robô.`, { sozinhoEmMs: seguro ? RETOMAR_SOZINHO_MS : 0 });
       return;
     }
     this.progresso = { fracao: 0.95, texto: `Comanda ${item.comanda}: conferindo no PDV+` };
