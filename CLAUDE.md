@@ -19,8 +19,8 @@ não programa: explique em português simples, com passo a passo, e entregue sem
 - Comanda bipada antes de tudo: recusa. Comanda com o prato ainda na balança: guarda e conclui ao retirar.
 - Inatividade sem comanda: prato vira PENDENTE (painel, atendente informa a comanda); bebida solta é descartada.
 - Prato novo com o anterior esperando comanda: bloqueia ("Bipe a comanda do prato anterior").
-- Código só números com até `comandaMaxDigitos` (4) = comanda; o resto = produto (código de barras ou código).
-  Bebida precisa de código de barras cadastrado no PDV+ (prod_cod_barras) — no Galpão estava vazio.
+- Código só números com até `comandaMaxDigitos` (4) = comanda; produto SÓ por EAN-13 válido (0.2.9; EAN-8 só com
+  `fluxo.aceitarEan8`). Bebida precisa de código de barras cadastrado no PDV+ (prod_cod_barras).
 - Sem impressora. Cliente do piloto: leitor de código de barras; tela de PC comum; PDV+ instalado no mesmo PC.
 - DECISÃO 09/12/2026: o cliente terá DOIS COMPUTADORES. O do quiosque é dedicado: uma tela, quiosque por cima
   (modo vidro) e o PDV+ dele é só do robô. O caixa fica em OUTRO PC. Não existe e não vai existir suporte a
@@ -229,6 +229,22 @@ não programa: explique em português simples, com passo a passo, e entregue sem
     Windows: `testes/GanchoTeste.cs` com Mono (comando no topo do arquivo; apt mono-mcs + mono-runtime).
   - Robô achou o PDV+ na tela de CADASTRO "Produtos" (técnico cadastrou os códigos de barras e deixou lá): parou
     sem lançar (certo). Deixar o PDV+ na tela Comandas.
+- 0.2.9 (10/12 10h30, depois de instalar a 0.2.8 no PC de teste; o gancho FUNCIONOU: registro `bipada-segurada`
+  de bebida e da comanda "003" com o foco fora do quiosque):
+  - 'A busca de produto do PDV+ não abriu (procurando "ALMOÇO DIA DE SEMANA")' na comanda 3 (nova): o nome ESTAVA
+    no campo ("ALMOÇO DIA DE SEMANAI"), mas `naLinha` só aceitava palavras que COMEÇAM 20 px depois da lupa e o
+    "ALMOÇO" começa ~17 px depois (com o título lido 4 px diferente, a lupa calculada andou) → sobrava "DIA DE
+    SEMANAI" e o começo do nome não aparecia. E a 2ª tentativa clicava na lupa — com a busca aberta ali fica o X
+    que FECHA a busca — e digitava no nada. Agora: vale o MEIO da palavra depois de lupa+8 px, o "X" sozinho não
+    conta, o nome também vale pelos 5 últimos caracteres (campo rolado) e cada tentativa decide pela última
+    leitura: texto na linha OU "X" no lugar da lupa = aberta → clica no CAMPO e apaga (2ª: termo inteiro + 4).
+    Teste: PdvFalso `buscaColada`, `xNaBusca`, `buscaSomeNaLeitura` (reproduz a mensagem exata na 0.2.8).
+  - BEBIDA SÓ POR EAN-13 (pedido do dono): `classificar` → produto só com 13 números e dígito verificador certo
+    (`eanValido`); senão `naoEan` = aviso "Código não aceito / Bipe o código de barras da embalagem (13 números)"
+    e registro `codigo-recusado`. Comanda (até `comandaMaxDigitos`) continua igual. Técnico > "Bebida bipada:
+    aceitar também EAN-8" (`fluxo.aceitarEan8`, desmarcado). No banco do Galpão 5 bebidas só têm EAN-8 (Coca mini
+    e Coca Zero mini 200 ml, Heineken, Heineken Long Neck, Original) e ficam recusadas; o ALMOÇO (14 dígitos)
+    também. Produto de quilo (unidade KG ou o `produtoKg`) bipado = "Esse produto é vendido por quilo".
 - Comanda 1 do PC do dono ficou com itens de teste (ALMOÇO 0,452 + FANTA 2L): o dono cancela.
 - UMA TELA SÓ, sem hardware (pedido do dono): MODO VIDRO (app/main.js `vidro`). Quiosque sempre por cima,
   em tela cheia, `setContentProtection` (fora das capturas: o OCR enxerga o PDV+ por baixo). Durante o

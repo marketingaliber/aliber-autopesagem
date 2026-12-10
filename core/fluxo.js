@@ -18,7 +18,21 @@ export const PADRAO_FLUXO = {
   adicionadoMs: 3000,      // tempo da foto grande do produto que acabou de ser bipado ("Adicionado!")
   comandaMaxDigitos: 4,    // código só com números e até N dígitos = comanda; mais que isso = produto
   comandaPrefixo: "",      // se os cartões de comanda tiverem prefixo no código de barras (ex.: "CMD")
+  aceitarEan8: false,      // produto bipado: só EAN-13 (pedido do dono, 10/12); true = aceita também EAN-8 (8 dígitos)
 };
+
+/**
+ * Código de barras EAN válido (EAN-13 ou EAN-8): só números, tamanho certo e dígito verificador certo (pesos 3,1
+ * a partir da direita). Etiqueta de verdade sempre tem o verificador certo (o leitor confere); errado = digitado.
+ */
+export function eanValido(c) {
+  const t = String(c ?? "");
+  if (!/^(\d{8}|\d{13})$/.test(t)) return false;
+  const d = t.split("").map(Number), chk = d.pop();
+  let s = 0, w = 3;
+  for (let i = d.length - 1; i >= 0; i--) { s += d[i] * w; w = 4 - w; }
+  return (10 - (s % 10)) % 10 === chk;
+}
 
 const r2 = (v) => Math.round(v * 100) / 100;
 const so = (t) => String(t ?? "").trim();
@@ -35,7 +49,10 @@ export function classificar(texto, cfg = PADRAO_FLUXO) {
     const n = parseInt(t, 10);
     return n > 0 ? { tipo: "comanda", numero: n, texto: t } : { tipo: "invalido", texto: t };
   }
-  return { tipo: "produto", codigo: t, texto: t };
+  // produto bipado: SÓ código de barras EAN-13 da embalagem (pedido do dono, 10/12). Código interno, etiqueta de
+  // 14 dígitos (a do ALMOÇO), texto digitado ou EAN-8 (só se `aceitarEan8`) = recusado com aviso.
+  const ean = eanValido(t) && (t.length === 13 || (t.length === 8 && cfg.aceitarEan8));
+  return ean ? { tipo: "produto", codigo: t, texto: t } : { tipo: "naoEan", texto: t };
 }
 
 export class Fluxo {
@@ -118,6 +135,11 @@ export class Fluxo {
     this.tocar();
     if (this.fase === "concluido") this.zerar();
     if (c.tipo === "invalido") { this.avisar("Código não reconhecido", c.texto, "erro"); return this.estado(); }
+    if (c.tipo === "naoEan") {
+      this.registrar("codigo-recusado", c.texto);
+      this.avisar("Código não aceito", `Bipe o código de barras da embalagem (${this.cfg.aceitarEan8 ? "8 ou 13" : "13"} números).`, "erro");
+      return this.estado();
+    }
 
     if (c.tipo === "comanda") {
       if (!this.temAlgo()) { this.avisar("Primeiro pese o prato", "ou bipe a bebida. A comanda vem por último."); return this.estado(); }
@@ -132,6 +154,13 @@ export class Fluxo {
 
     const p = this.catalogo.produto(c.codigo);
     if (!p) { this.avisar("Produto não encontrado", `Código ${c.codigo}. Chame um atendente.`, "erro"); return this.estado(); }
+    // produto de quilo (o self) não entra como unidade: o robô abriria o teclado de peso e o pedido sairia errado
+    const kg = this.catalogo.produtoKg?.();
+    if ((kg && p.codigo === kg.codigo) || String(p.unidade || "").trim().toUpperCase() === "KG") {
+      this.registrar("codigo-recusado", c.texto);
+      this.avisar("Esse produto é vendido por quilo", "Coloque o prato na balança.", "erro");
+      return this.estado();
+    }
     const ja = this.pedido.bebidas.find((b) => b.codigo === p.codigo);
     if (ja) ja.qtd++;
     else this.pedido.bebidas.push({ codigo: p.codigo, nome: p.nome, preco: p.preco, qtd: 1, lido: c.codigo });

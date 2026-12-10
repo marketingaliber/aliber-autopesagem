@@ -39,7 +39,14 @@ export class PdvFalso {
     if (naComanda) {
       titulo(`Comanda ${this.numero}`);
       // PDV+ 20.5.2 no PC do Galpão: o OCR não lê o "1x" (semUmX)
-      if (!this.busca.aberta) { if (!this.semUmX) L.push(linha("1x", 512, 108)); } else L.push(linha(this.busca.texto || "Busque um produto", 66, 108));
+      if (!this.busca.aberta) { if (!this.semUmX) L.push(linha("1x", 512, 108)); }
+      else {
+        // xNaBusca: o "X" que fecha a busca fica no lugar da lupa; buscaColada: o texto começa logo depois do ícone
+        // (Galpão 10/12, "ALMOÇO" a ~17 px da lupa); buscaSomeNaLeitura: N leituras em que o OCR não pega o texto
+        if (this.xNaBusca) L.push(linha("X", 40, 108));
+        if (this.buscaSomeNaLeitura > 0) this.buscaSomeNaLeitura--;
+        else L.push(linha(this.busca.texto || "Busque um produto", this.buscaColada ? 58 : 66, 108));
+      }
       L.push(linha("Todos Adicionais Bebidas Geral", 70, 162));
       if (this.itens.length) L.push(linha("Itens vendidos", 746, 72));
       L.push(linha("CTRL+S - Salvar", 802, 676));

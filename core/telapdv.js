@@ -373,37 +373,48 @@ export function executorTelaPdv({ ajudante = new AjudanteTela(), registrar = () 
     const j = t.janela, e = j.escala || 1;
     const titulo = t.tela.titulo;
     const lupa = { x: titulo.x - 45 * e, y: titulo.cy + 47 * e };
-    // palavras na linha da busca (à direita da lupa, antes do botão "1x"): busca aberta mostra o texto ali
+    // Palavras na linha da busca (texto digitado). Busca aberta: no lugar da lupa fica um "X" (fecha a busca) e o
+    // texto começa logo depois; à direita fica o botão "1x". Vale a palavra cujo MEIO está à direita do ícone: no
+    // Galpão (10/12) o "ALMOÇO" começava 17 px depois da lupa e o limite antigo (+20 px pelo começo da palavra,
+    // com o título lido 4 px diferente) cortava ele fora — o robô achava que a busca não tinha aberto.
     const naLinha = (v) => (v.linhas || []).flatMap((l) => l.p || [])
-      .filter((p) => Math.abs(p.y + p.h / 2 - lupa.y) < 22 * e && p.x > lupa.x + 20 * e && p.x < lupa.x + 600 * e && !/^[1Il|!]x$/i.test(String(p.t).trim()));
+      .filter((p) => Math.abs(p.y + p.h / 2 - lupa.y) < 22 * e && p.x + (p.w || 0) / 2 > lupa.x + 8 * e && p.x < lupa.x + 600 * e
+        && !/^[1Il|!]x$/i.test(String(p.t).trim()) && !/^[xX×✕]$/.test(String(p.t).trim()));
     const regiaoBusca = { x: 0, y: Math.round(lupa.y - j.y - 28 * e), w: Math.round(Math.min(j.w, lupa.x - j.x + 700 * e)), h: Math.round(56 * e) };
     const soLetras = (x) => norm(x).replace(/[^A-Z0-9]/g, "");
     const apareceu = (v) => {
       const txt = naLinha(v).map((p) => p.t).join(" ");
       if (/^\d+$/.test(passo.termo)) return digitosOcr(txt).includes(passo.termo.slice(-6));
-      const alvo = soLetras(passo.termo);
-      return alvo.length > 0 && soLetras(txt).includes(alvo.slice(0, Math.min(5, alvo.length)));
+      const alvo = soLetras(passo.termo), lido = soLetras(txt);
+      if (!alvo.length) return false;
+      // começo do nome; nome comprido pode ter rolado no campo e mostrar só o fim
+      return lido.includes(alvo.slice(0, Math.min(5, alvo.length))) || (alvo.length >= 10 && lido.includes(alvo.slice(-5)));
     };
-    const escrever = async (limpar) => {
+    const escrever = async (apagar) => {
       if (modoTecla === "msg") { await teclasMsg(...Array(30).fill("back")); await textoMsg(passo.termo); return; }
-      if (limpar) await teclas(...Array(qtosApagar).fill("back"));   // limpa sem Ctrl+A (nada de Ctrl: ver Iniciar do Windows)
+      if (apagar > 0) await teclas(...Array(apagar).fill("back"));   // limpa sem Ctrl+A (nada de Ctrl: ver Iniciar do Windows)
       // só números (código de barras/código) vai por teclas VK; nome vai em unicode (acentos)
       if (/^\d+$/.test(passo.termo)) await teclas(...passo.termo.split(""));
       else await texto(passo.termo);
     };
     // Abre a busca e CONFERE que o termo apareceu antes do Enter. O botão "1x" (que dizia se a busca estava
-    // fechada) não é lido pelo OCR no PDV+ 20.5.2: o robô clicava no lugar errado e a busca nunca abria.
-    // 1ª tentativa: com texto na linha = busca aberta (clica no campo e limpa); sem texto = fechada (clica na
-    // lupa: o campo abre vazio, não precisa apagar). 2ª tentativa: clica na lupa e limpa.
+    // fechada) não é lido pelo OCR no PDV+ 20.5.2. Cada tentativa olha a ÚLTIMA leitura: texto na linha = busca
+    // ABERTA → clica no CAMPO (nunca na lupa: ali fica o X, que FECHA a busca — foi o que a 2ª tentativa fazia no
+    // Galpão em 10/12) e apaga o que tem (+ folga; na 2ª, no mínimo o termo inteiro); sem texto = fechada → clica
+    // na lupa (o campo abre vazio).
+    // o "X" no lugar da lupa também diz que a busca está aberta (mesmo se o OCR não leu o texto do campo)
+    const xNaLupa = (v) => (v.linhas || []).flatMap((l) => l.p || []).some((p) => /^[xX×✕]$/.test(String(p.t).trim())
+      && Math.abs(p.x + (p.w || 0) / 2 - lupa.x) < 16 * e && Math.abs(p.y + p.h / 2 - lupa.y) < 22 * e);
     let digitou = false;
-    const comTexto = naLinha(t).length > 0;
-    // apaga só o que já está no campo (+ folga), não 16 teclas sempre
-    const qtosApagar = Math.min(30, Math.max(8, naLinha(t).map((p) => String(p.t)).join(" ").length + 4));
+    let atual = t;
     for (let tentativa = 0; tentativa < 2 && !digitou; tentativa++) {
-      if (tentativa === 0 && comTexto) await clicar(lupa.x + 300 * e, lupa.y);
+      const naBusca = naLinha(atual).map((p) => String(p.t)).join(" ");
+      const aberta = naBusca.length > 0 || xNaLupa(atual);
+      if (aberta) await clicar(lupa.x + 300 * e, lupa.y);
       else await clicar(lupa.x, lupa.y);
       await pausa(180);
-      await escrever(comTexto || tentativa > 0);
+      const apagar = aberta ? Math.min(40, Math.max(8, naBusca.length + 4, tentativa > 0 ? passo.termo.length + 4 : 0)) : 0;
+      await escrever(apagar);
       await pausa(120);
       let v = await ler(regiaoBusca);                       // só a linha da busca: rápido
       digitou = apareceu(v);
@@ -412,6 +423,7 @@ export function executorTelaPdv({ ajudante = new AjudanteTela(), registrar = () 
         if (v.tela.tela === "aviso") { await fecharAviso(v); v = await ler(); }
         digitou = v.tela.tela === "comanda" && apareceu(v);
         if (!digitou) anotar("busca-sem-termo", { tentativa, textos: naLinha(v).map((p) => p.t).join(" ") });
+        atual = v;
       }
     }
     if (!digitou) await falharAntesDeSalvar(`A busca de produto do PDV+ não abriu (procurando "${passo.termo}").`);

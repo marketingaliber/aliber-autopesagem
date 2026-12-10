@@ -130,7 +130,7 @@ const CAMPOS = [
   ["c-b-origem", "balanca.origem"], ["c-b-porta", "balanca.porta"], ["c-b-baud", "balanca.baud", "num"],
   ["c-p-minimoGramas", "prato.minimoGramas", "num"], ["c-p-taraGramas", "prato.taraGramas", "num"],
   ["c-p-estabilidadeMs", "prato.estabilidadeMs", "num"], ["c-p-toleranciaGramas", "prato.toleranciaGramas", "num"],
-  ["c-f-inatividadeS", "fluxo.inatividadeS", "num"], ["c-f-comandaMaxDigitos", "fluxo.comandaMaxDigitos", "num"], ["c-f-comandaPrefixo", "fluxo.comandaPrefixo"],
+  ["c-f-inatividadeS", "fluxo.inatividadeS", "num"], ["c-f-comandaMaxDigitos", "fluxo.comandaMaxDigitos", "num"], ["c-f-comandaPrefixo", "fluxo.comandaPrefixo"], ["c-f-ean8", "fluxo.aceitarEan8", "bool"],
   ["c-l-modo", "leitor.modo"], ["c-l-porta", "leitor.porta"], ["c-l-segurar", "leitor.segurarBipadas", "bool"],
 ];
 const pegar = (o, k) => k.split(".").reduce((x, p) => x?.[p], o);

@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { Balanca, parsearToledo } from "../core/balanca.js";
 import { Prato } from "../core/prato.js";
-import { Fluxo, classificar } from "../core/fluxo.js";
+import { Fluxo, classificar, PADRAO_FLUXO } from "../core/fluxo.js";
 import { Fila } from "../core/fila.js";
 import { Robo, ErroRobo, confere, esperado, conferenciaPdv } from "../core/robo.js";
 import { MontadorTeclado, separarCodigos } from "../core/leitor.js";
@@ -138,7 +138,7 @@ teste("Bebida bipada: foto grande 'Adicionado!' por 3 s; aviso, peso e 'Registra
   andar(1100); assert.equal(fluxo.estado().adicionado, null, "passou de 3 s: some");
   e = fluxo.codigo("7894900011517");                                   // a mesma de novo: 2x e bipada nova
   assert.equal(e.adicionado.qtd, 2); assert.ok(e.adicionado.seq > s1);
-  e = fluxo.codigo("1234567");                                         // produto desconhecido: aviso no lugar da foto
+  e = fluxo.codigo("7891000100103");                                   // produto desconhecido: aviso no lugar da foto
   assert.equal(e.frase, "Produto não encontrado"); assert.equal(e.adicionado, null);
   e = fluxo.codigo("7891991000833");                                   // bebida certa depois do aviso: foto volta
   assert.equal(e.adicionado.codigo, "901"); assert.notEqual(e.frase, "Produto não encontrado");
@@ -171,12 +171,12 @@ teste("Gancho de teclado (Galpão 10/12): bipada segurada fora do quiosque entra
   Date.now = DateNowReal;
   const srv = new Servico({ pasta: dir, lerCat: async () => null });
   try {
-    srv.cat = { produtos: new Map([["78908901", { codigo: "109", nome: "Coca-Cola mini 200ml", preco: 5 }]]), comandas: new Set([2]), lidoEm: Date.now() };
-    srv.ajudante.receber('{"evento":"codigo","texto":"78908901"}');
+    srv.cat = { produtos: new Map([["7894900530001", { codigo: "129", nome: "Coca-Cola 1,5L", preco: 12 }]]), comandas: new Set([2]), lidoEm: Date.now() };
+    srv.ajudante.receber('{"evento":"codigo","texto":"7894900530001"}');
     await new Promise((r) => setTimeout(r, 30));
-    assert.deepEqual(srv.fluxo.estado().bebidas.map((b) => [b.codigo, b.qtd]), [["109", 1]]);
+    assert.deepEqual(srv.fluxo.estado().bebidas.map((b) => [b.codigo, b.qtd]), [["129", 1]]);
     const reg = fs.readFileSync(path.join(dir, fs.readdirSync(dir).find((f) => f.startsWith("registro-"))), "utf8");
-    assert.match(reg, /"evento":"bipada-segurada","dados":\{"texto":"78908901"\}/);
+    assert.match(reg, /"evento":"bipada-segurada","dados":\{"texto":"7894900530001"\}/);
     assert.equal(await srv.gancho({ hwnd: "123", ligado: true }), false, "fora do Windows não chama o ajudante");
   } finally { srv.robo.parar?.(); srv.ajudante?.parar(); Date.now = () => agora; }
 });
@@ -204,9 +204,29 @@ teste("Comanda inexistente e produto desconhecido avisam e não perdem o pedido"
   pesar(b, fluxo, 0.3, 3500); pesar(b, fluxo, null, 300);
   let e = fluxo.codigo("999");
   assert.match(e.frase, /não encontrada/); assert.equal(fila.length, 0); assert.ok(e.prato);
-  e = fluxo.codigo("1234567890123");
+  e = fluxo.codigo("7891000100103");                   // EAN-13 válido que não está no PDV+
   assert.match(e.frase, /Produto não encontrado/);
+  e = fluxo.codigo("1234567890123");                   // 13 números com o dígito verificador errado (digitado)
+  assert.match(e.frase, /Código não aceito/);
   e = fluxo.codigo("12"); assert.equal(fila.length, 1);
+});
+
+teste("Bebida só entra por EAN-13 (pedido do dono, 10/12); EAN-8 só com a opção; produto de quilo é recusado", () => {
+  assert.equal(classificar("7894900011517").tipo, "produto");
+  assert.equal(classificar("78908901").tipo, "naoEan", "EAN-8 (Coca mini) recusado por padrão");
+  assert.equal(classificar("78908901", { ...PADRAO_FLUXO, aceitarEan8: true }).tipo, "produto", "com a opção, EAN-8 entra");
+  for (const c of ["20000000000017", "2000000000017", "1234567890123", "12345", "ABC123", "789490001151"]) assert.equal(classificar(c).tipo, "naoEan", c);
+  assert.equal(classificar("008").tipo, "comanda"); assert.equal(classificar("11").tipo, "comanda");
+  const { fluxo } = montar();
+  let e = fluxo.codigo("78908901");
+  assert.equal(e.frase, "Código não aceito"); assert.match(e.detalhe, /13 números/); assert.equal(e.bebidas.length, 0);
+  e = fluxo.codigo("20000000000017");                  // etiqueta do ALMOÇO (14 dígitos)
+  assert.equal(e.frase, "Código não aceito"); assert.equal(e.bebidas.length, 0);
+  // produto de quilo com EAN-13 válido também não entra como unidade
+  const m = montar(); m.cat.produtos.set("7891000100103", { codigo: "500", nome: "SELF SERVICE KG", preco: 69.9, unidade: "KG" });
+  e = m.fluxo.codigo("7891000100103");
+  assert.equal(e.frase, "Esse produto é vendido por quilo"); assert.equal(e.bebidas.length, 0);
+  e = fluxo.codigo("7894900011517"); assert.equal(e.bebidas.length, 1, "EAN-13 do cadastro entra normal");
 });
 
 teste("Comanda bipada com o prato ainda na balança: registra quando retirar", () => {
@@ -556,6 +576,22 @@ teste("Robô PDV+ (Galpão 09/12): cursor lido como '1' e outra janela por cima 
   assert.equal(pdv.salvos[8].length, 4);
   // sem Esc e sem Ctrl+A (com Ctrl preso o Esc vira Ctrl+Esc = Iniciar do Windows); salvar pelo botão da tela
   assert.ok(!pdv.log.some((l) => /^tecla (esc|ctrl\+a|ctrl\+s)$/.test(l)), pdv.log.filter((l) => l.startsWith("tecla")).join(", "));
+});
+
+teste("Robô PDV+ (Galpão 10/12 10h): nome na busca colado na lupa e 2ª tentativa sem fechar a busca", async () => {
+  // erro real: 'A busca de produto do PDV+ não abriu (procurando "ALMOÇO DIA DE SEMANA")' — o texto estava no
+  // campo, mas a 1ª palavra (logo depois da lupa) ficava fora do limite; e a 2ª tentativa clicava no X e FECHAVA
+  const casos = [
+    { nome: "texto colado na lupa + X", ajustar: (pdv) => { pdv.buscaColada = true; pdv.xNaBusca = true; } },
+    { nome: "OCR não pega o texto 2 vezes (o X mostra que está aberta)", ajustar: (pdv) => { pdv.xNaBusca = true; pdv.buscaSomeNaLeitura = 2; } },
+  ];
+  for (const c of casos) {
+    const pdv = new PdvFalso({ produtos: PRODUTOS, comandas: [3] });
+    pdv.semUmX = true; pdv.qtdSemTeclado = true; c.ajustar(pdv);
+    const ex = executorTelaPdv({ ajudante: pdv.ajudante(), fator: 0.01 });
+    await comTempoReal(() => ex.lancar(pedidoPdv({ comanda: 3 })));
+    assert.deepEqual(pdv.salvos[3], [{ nome: "ALMOÇO", qtd: 0.452 }, { nome: "FANTA 2L - R$17", qtd: 1 }, { nome: "FANTA 2L - R$17", qtd: 1 }], c.nome);
+  }
 });
 
 teste("Robô PDV+ (Galpão 09/12 21h): comanda 11 com o '1' lido como 'I' ('11|' = 'III') é lançada", async () => {
