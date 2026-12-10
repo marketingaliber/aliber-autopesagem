@@ -99,6 +99,23 @@ export function digitosOcr(t) {
   return String(t).toUpperCase().split("").map((c) => m[c] ?? c).join("").replace(/\D/g, "");
 }
 
+/**
+ * O número da comanda apareceu no campo Identificador? `palavras` = palavras do OCR na altura do campo.
+ * Só contam palavras feitas de "dígitos" (0-9 e letras que o OCR confunde: I, l, O, S...), juntas da esquerda para
+ * a direita (rótulos "Identificador"/"Buscar" ficam de fora). Vale o número exato ou com UM caractere a mais no fim:
+ * o cursor piscando sai como |, I, l ou 1 ("8|" = "81").
+ * Bug do Galpão (09/12 21h): o cursor era tirado com /[|Il!]+$/ (TODOS do fim). No PDV+ o "1" sai como "I" no
+ * OCR, então "11|" lido "III" virava "" e qualquer comanda com 1 no fim (1, 11, 21...) nunca conferia.
+ */
+export function numeroNoCampo(palavras, numero) {
+  const alvo = String(numero);
+  const txt = (palavras || []).filter((p) => /^[0-9OQDILTZSGB|!\[\]]+$/i.test(String(p.t ?? "")))
+    .sort((a, b) => a.x - b.x).map((p) => String(p.t)).join("");
+  if (!txt) return false;
+  if (digitosOcr(txt) === alvo) return true;
+  return /^[|Il1iT!\[\]]$/.test(txt.slice(-1)) && digitosOcr(txt.slice(0, -1)) === alvo;
+}
+
 /** Em que tela o PDV+ está. */
 export function reconhecer(tela) {
   const j = tela.janela || { x: 0, y: 0, escala: 1 };
@@ -112,7 +129,8 @@ export function reconhecer(tela) {
   for (const l of tela.linhas || []) {
     // o OCR às vezes troca dígito por letra parecida (6 vira G, 0 vira O, 1 vira l...) ou cola "Comanda6"
     // "COMANDAS" (título da lista) não pode virar "Comanda 5": colado ao título só vale se começar com dígito
-    const m = norm(l.t).match(/^COMANDA(?: ([0-9OQDILTZSGB|]{1,5})|([0-9][0-9OQDILTZSGB|]{0,4}))(?![A-Z0-9])/);
+    // dígitos separados por 1 espaço também valem ("Comanda 1 1" = 11): o "1" estreito do PDV+ às vezes sai separado
+    const m = norm(l.t).match(/^COMANDA(?: ((?:[0-9OQDILTZSGB|] ?){1,5})|([0-9][0-9OQDILTZSGB|]{0,4}))(?![A-Z0-9])/);
     if (m && l.p?.[0] && l.p[0].y < topo) {
       const numero = Number(digitosOcr(m[1] || m[2]));
       if (numero > 0) return { tela: "comanda", numero, titulo: acharTexto(tela, "Comanda") || { x: l.p[0].x, cy: Math.round(l.p[0].y + l.p[0].h / 2) } };
@@ -513,17 +531,19 @@ export function executorTelaPdv({ ajudante = new AjudanteTela(), registrar = () 
         await pausa(120);
         if (tentativa > 0) { try { const q = await aj.cmd({ cmd: "teclado" }); if (q.ok) anotar("teclado", { quem: q.quem }); } catch {} }
         const digitos = String(numero).split("");
-        if (jeitoTecla === "msg") await teclasMsg(...Array(6).fill("back"), ...digitos);
-        else await teclas(...Array(6).fill("back"), ...digitos);
+        // apagar: SEMPRE por tecla de verdade. O "apagar" por mensagem não funciona no Flutter: na reserva por
+        // mensagem o número antigo ficava no campo e o novo era somado ("11" + "11" = "1111", foto de 09/12 21h).
+        const apagar = Array(tentativa === 0 ? 6 : 10).fill("back");
+        if (jeitoTecla === "msg") {
+          try { await teclas(...apagar); } catch (e) { anotar("apagar-falhou", { erro: e.message }); }   // PDV+ sem foco: segue só por mensagem
+          await teclasMsg(...digitos);
+        }
+        else await teclas(...apagar, ...digitos);
         await pausa(120);
         const v = await ler(regiaoCampo);
-        // O cursor piscando logo depois do número sai no OCR como "|", "I", "l" ou até "1" ("8|" = "81"):
-        // aceita o número com esse "1" a mais.
-        const alvoN = String(numero);
-        digitou = (v.linhas || []).some((l) => (l.p || []).some((p) => {
-          const d = digitosOcr(String(p.t).replace(/[|Il!]+$/, ""));
-          return Math.abs(p.y + p.h / 2 - campoY) < 40 * e0 && (d === alvoN || d === alvoN + "1");
-        }));
+        // confere só as palavras na altura do campo (o cursor no fim sai como |, I, l ou 1: ver numeroNoCampo)
+        const naFaixa = (v.linhas || []).flatMap((l) => l.p || []).filter((p) => Math.abs(p.y + p.h / 2 - campoY) < 40 * e0);
+        digitou = numeroNoCampo(naFaixa, numero);
         if (!digitou) anotar("numero-nao-apareceu", { tentativa, modo, tecla: jeitoTecla, textos: (v.linhas || []).map((l) => l.t).join(" | ").slice(0, 120) });
         else {
           if (modo !== modoClique) { anotar("modo-clique", { de: modoClique, para: modo }); modoClique = modo; }

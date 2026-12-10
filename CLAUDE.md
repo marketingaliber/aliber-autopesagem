@@ -186,6 +186,21 @@ não programa: explique em português simples, com passo a passo, e entregue sem
     bebidas têm código de barras (REFRIGERANTE LATA 7894900010015, H2OH 7896569405737): sem código não bipa.
     Ver na tela: `S=/tmp/f DADOS=/tmp/d BANCO_PDV=/caminho/navi_db.db NODE_PATH=/opt/npm-tools/node_modules
     xvfb-run -a node testes/electron-fotos.cjs` (config com balança "simulador").
+- 0.2.7 (09/12 21h, PC de teste do Galpão com o BANCO NOVO do cliente):
+  - O banco do PDV+ do PC de teste foi TROCADO à noite pelo cardápio novo do Galpão (130 produtos, 80 comandas,
+    110 fotos; só o self tem código de barras — bebidas ainda sem). Self = "ALMOÇO DIA DE SEMANA", código 130,
+    barras `20000000000017` (14 dígitos, parece ter um zero a mais), R$ 59,90/kg. O `produtoKg` antigo
+    (2000000000017) sumiu → aviso "produto do self não configurado ou não encontrado"; ao corrigir, o LEITOR
+    (modo teclado) digitou o código 4x no campo do Técnico. Configurado `produtoKg = 130` (código interno: não
+    depende do código de barras). Pedidos de teste do banco antigo (ALMOÇO código 109) foram descartados.
+    Ideia oferecida e ainda não pedida: o campo do Técnico mostrar o produto achado e não salvar código inexistente.
+  - "Digitei a comanda 11, mas o número não apareceu no campo Identificador": o número ESTAVA no campo. No OCR o
+    "1" do PDV+ sai como "I" e o cursor também: "11|" = "III". A conferência tirava TODOS os I/l/| do fim (para
+    tirar o cursor) e sobrava "" → toda comanda terminada em 1 falhava (6 e 8 funcionavam). `numeroNoCampo`:
+    junta só as palavras de "dígitos" na altura do campo, converte (digitosOcr) e aceita o número exato ou com UM
+    caractere de cursor no fim; "II III" (lixo "1111") não passa. Na reserva por mensagem o "apagar" agora vai
+    por tecla de verdade (por mensagem não apaga e o número era somado: "1111" na foto). Título "Comanda 1 1"
+    também vale 11. Teste: PdvFalso `umComoI` (reproduz a mensagem exata na versão antiga).
 - Comanda 1 do PC do dono ficou com itens de teste (ALMOÇO 0,452 + FANTA 2L): o dono cancela.
 - UMA TELA SÓ, sem hardware (pedido do dono): MODO VIDRO (app/main.js `vidro`). Quiosque sempre por cima,
   em tela cheia, `setContentProtection` (fora das capturas: o OCR enxerga o PDV+ por baixo). Durante o

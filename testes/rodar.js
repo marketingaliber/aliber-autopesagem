@@ -10,7 +10,7 @@ import { Fila } from "../core/fila.js";
 import { Robo, ErroRobo, confere, esperado, conferenciaPdv } from "../core/robo.js";
 import { MontadorTeclado, separarCodigos } from "../core/leitor.js";
 import { lerCatalogo, itensDaComanda, tipoImagem } from "../core/pdv.js";
-import { executorTelaPdv, reconhecer, termoBusca, passosDoPedido, botoesQuantidade, normalizarOcr } from "../core/telapdv.js";
+import { executorTelaPdv, reconhecer, termoBusca, passosDoPedido, botoesQuantidade, normalizarOcr, numeroNoCampo } from "../core/telapdv.js";
 import { PdvFalso } from "./pdvfalso.js";
 import { gerarRelatorio } from "../core/relatorio.js";
 import { Servico } from "../core/servico.js";
@@ -526,6 +526,32 @@ teste("Robô PDV+ (Galpão 09/12): cursor lido como '1' e outra janela por cima 
   assert.equal(pdv.salvos[8].length, 4);
   // sem Esc e sem Ctrl+A (com Ctrl preso o Esc vira Ctrl+Esc = Iniciar do Windows); salvar pelo botão da tela
   assert.ok(!pdv.log.some((l) => /^tecla (esc|ctrl\+a|ctrl\+s)$/.test(l)), pdv.log.filter((l) => l.startsWith("tecla")).join(", "));
+});
+
+teste("Robô PDV+ (Galpão 09/12 21h): comanda 11 com o '1' lido como 'I' ('11|' = 'III') é lançada", async () => {
+  // erro real: "Digitei a comanda 11, mas o número não apareceu no campo Identificador do PDV+" — o número
+  // estava no campo, mas a conferência tirava TODOS os I/l/| do fim e "III" virava ""
+  for (const n of [11, 1, 21, 10]) {
+    const pdv = new PdvFalso({ produtos: PRODUTOS, comandas: [n] });
+    pdv.umComoI = true; pdv.cursorComoUm = true; pdv.semUmX = true; pdv.qtdSemTeclado = true;
+    const ex = executorTelaPdv({ ajudante: pdv.ajudante(), fator: 0.01 });
+    await comTempoReal(() => ex.lancar(pedidoPdv({ comanda: n })));
+    assert.deepEqual(pdv.salvos[n], [{ nome: "ALMOÇO", qtd: 0.452 }, { nome: "FANTA 2L - R$17", qtd: 1 }, { nome: "FANTA 2L - R$17", qtd: 1 }], `comanda ${n}`);
+    assert.ok(!ex.ultimaTrilha().some((p) => p.passo === "numero-nao-apareceu"), `comanda ${n}: conferiu na 1ª leitura`);
+  }
+  // casos lidos no PC e os que NÃO podem passar
+  const p = (...ts) => ts.map((t, i) => ({ t, x: i * 10 }));
+  assert.ok(numeroNoCampo(p("III"), 11)); assert.ok(numeroNoCampo(p("II"), 11)); assert.ok(numeroNoCampo(p("Il"), 1));
+  assert.ok(numeroNoCampo(p("6I"), 6)); assert.ok(numeroNoCampo(p("81"), 8)); assert.ok(numeroNoCampo(p("8|"), 8));
+  assert.ok(numeroNoCampo(p("Identificador", "IO|", "Buscar"), 10)); assert.ok(numeroNoCampo(p("II", "|"), 11));
+  assert.ok(!numeroNoCampo(p("II III"), 11), "lixo no campo ('1111' + cursor)"); assert.ok(!numeroNoCampo(p("II", "III"), 11));
+  assert.ok(!numeroNoCampo(p("1111"), 11)); assert.ok(!numeroNoCampo(p("Identificador", "Buscar"), 11)); assert.ok(!numeroNoCampo(p("6"), 8));
+  assert.ok(!numeroNoCampo(p("[Identificador]", "+", "[Enter]"), 1));
+  // título da comanda aberta depois do Enter: "Comanda 11" pode sair "Comanda II", "Comanda Il" ou "Comanda 1 1"
+  const titulo = (t) => reconhecer({ janela: { x: 0, y: 0, escala: 1 }, linhas: [{ t, p: [{ t, x: 72, y: 15, w: 120, h: 22 }] }] });
+  for (const t of ["Comanda 11", "Comanda II", "Comanda Il", "Comanda 1 1", "Comanda ll", "Comanda 11 Aberta"]) assert.equal(titulo(t).numero, 11, t);
+  assert.equal(titulo("Comanda 6 Bar").numero, 6); assert.equal(titulo("Comanda 1").numero, 1);
+  assert.notEqual(titulo("COMANDAS").tela, "comanda", "título da lista não é comanda");
 });
 
 teste("Robô PDV+ (Galpão 09/12 15h): 'Carregando atendimento' (1 linha) depois do Enter não quebra o robô", async () => {

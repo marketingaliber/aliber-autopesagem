@@ -21,13 +21,20 @@ export class PdvFalso {
 
   aviso(t) { this.anterior = this.tela; this.tela = "aviso"; this.textoAviso = t; }
 
+  // campo Identificador como o OCR do PC lê: cursor no fim ("|" ou "1"); umComoI = o "1" do PDV+ sai como "I"
+  // (Galpão 09/12 21h: "11" + cursor lido "III")
+  textoCampo() {
+    const cursor = this.cursorComoUm ? (this.umComoI ? "I" : "1") : this.cursorNoOcr ? "|" : "";
+    return (this.umComoI ? this.campo.replace(/1/g, "I") : this.campo) + cursor;
+  }
+
   ocr() {
     // carregando = N leituras de "Carregando atendimento..." (1 linha só) depois do Enter que abre a comanda
     if (this.carregandoRestante > 0) { this.carregandoRestante--; return [linha("Carregando atendimento...", 520, 330)]; }
     const L = [];
     const titulo = (t) => L.push(linha(t, 90, 60));
     if (this.tela === "inicio") { L.push(linha("Aliber Sistema", 266, 66)); L.push(linha("Vendas", 286, 126)); L.push(linha("Totais em caixa", 676, 126)); L.push(linha("Caixa Comandas Delivery Estoque Produtos", 288, 412)); }
-    if (this.tela === "lista" || (this.tela === "aviso" && this.anterior === "lista")) { titulo("Comandas"); if (this.foco === "id" && this.campo) { L.push(linha("Identificador", 54, 100)); L.push(linha(this.campo + (this.cursorComoUm ? "1" : this.cursorNoOcr ? "|" : ""), 54, 124)); } else L.push(linha("Identificador", 54, 120));  L.push(linha("Buscar", 1192, 120)); }
+    if (this.tela === "lista" || (this.tela === "aviso" && this.anterior === "lista")) { titulo("Comandas"); if (this.foco === "id" && this.campo) { L.push(linha("Identificador", 54, 100)); L.push(linha(this.textoCampo(), 54, 124)); } else L.push(linha("Identificador", 54, 120));  L.push(linha("Buscar", 1192, 120)); }
     const naComanda = ["comanda", "quantidade", "descartar"].includes(this.tela) || (this.tela === "aviso" && this.anterior === "comanda");
     if (naComanda) {
       titulo(`Comanda ${this.numero}`);
