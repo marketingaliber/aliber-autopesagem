@@ -16,6 +16,11 @@ import { pathToFileURL } from "node:url";
 
 const ATUALIZAR_CATALOGO_MS = 2 * 60000;
 
+/** O gancho de teclado deve segurar bipadas? Só com o leitor em modo teclado, a opção marcada e o quiosque ativo. */
+export function ganchoDeveLigar(cfg, quer) {
+  return !!quer && (cfg?.leitor?.modo || "teclado") !== "serial" && cfg?.leitor?.segurarBipadas !== false;
+}
+
 export class Servico extends EventEmitter {
   constructor({ pasta, lerCat = lerCatalogo, executor = null, conferencia = null, vidro = null } = {}) {
     super();
@@ -52,6 +57,9 @@ export class Servico extends EventEmitter {
     if (this.cfg.robo.modo === "pdv") {
       this.ajudante?.parar();
       this.ajudante = new AjudanteTela({ processos: this.cfg.robo.processos || "pdv_mais" });
+      // gancho de teclado: bipada segurada fora do quiosque chega aqui; ajudante reabriu = religa o gancho
+      this.ajudante.aoEvento = (j) => { if (j.evento === "codigo" && j.texto) this.bipadaSegurada(j.texto).catch(() => {}); };
+      this.ajudante.aoPronto = () => { this.enviarGancho().catch(() => {}); };
       return { executor: executorTelaPdv({ ajudante: this.ajudante, registrar: (ev, d) => dados.registrar(ev, d), pastaDiag: path.join(this.pasta, "diagnostico") }), conferencia: conferenciaPdv(() => this.cfg.pastaPdv) };
     }
     return { executor: executorSimulado(), conferencia: conferenciaSimulada };
@@ -196,12 +204,44 @@ export class Servico extends EventEmitter {
     this.prato.configurar(this.cfg.prato);
     this.fluxo.configurar(this.cfg.fluxo);
     if (JSON.stringify(antiga.balanca) !== JSON.stringify(this.cfg.balanca)) this.balanca.iniciar(this.cfg.balanca);
-    if (JSON.stringify(antiga.leitor) !== JSON.stringify(this.cfg.leitor)) {
+    const leitorMudou = JSON.stringify(antiga.leitor) !== JSON.stringify(this.cfg.leitor);
+    if (leitorMudou) {
       if (this.cfg.leitor.modo === "serial") this.leitor.iniciar(this.cfg.leitor); else this.leitor.parar();
     }
     if (antiga.robo.modo !== this.cfg.robo.modo) this.robo.trocar(this.montarRobo());
+    if (leitorMudou || antiga.robo.modo !== this.cfg.robo.modo) this.enviarGancho().catch(() => {});
     if (antiga.pastaPdv !== this.cfg.pastaPdv) this.atualizarCatalogo().catch(() => {});
     return this.cfg;
+  }
+
+  /**
+   * GANCHO DE TECLADO (Galpão 10/12: com o leitor em modo teclado, as bipadas iam para a busca de comandas do
+   * PDV+). Com o quiosque na tela e o foco em outro programa (o PDV+ durante o lançamento, ou foco perdido), o
+   * ajudante segura as teclas do leitor e manda o código para cá (`bipadaSegurada`): nunca é digitado no PDV+.
+   * main.js informa a janela do quiosque e desliga no modo técnico (o ajudante também não segura nada com o
+   * quiosque escondido). Leitor serial ou Técnico > "segurar bipadas" desmarcado = gancho desligado.
+   */
+  gancho({ hwnd, ligado } = {}) {
+    if (hwnd) this.hwndQuiosque = String(hwnd);
+    if (typeof ligado === "boolean") this.ganchoQuer = ligado;
+    return this.enviarGancho();
+  }
+
+  async enviarGancho() {
+    if (!this.ajudante || process.platform !== "win32" || !this.hwndQuiosque) return false;
+    const ligado = ganchoDeveLigar(this.cfg, this.ganchoQuer);
+    try {
+      const r = await this.ajudante.cmd({ cmd: "gancho", hwnd: this.hwndQuiosque, ligado }, 8000);
+      if (ligado && !r.ok && this.ultimoErroGancho !== r.gancho) dados.registrar("gancho-erro", { erro: r.gancho });
+      this.ultimoErroGancho = r.ok ? null : r.gancho;
+      return !!r.ok;
+    } catch { return false; }
+  }
+
+  /** Bipada que o gancho segurou (ia para o PDV+): entra no quiosque como qualquer outra e fica no registro. */
+  bipadaSegurada(texto) {
+    dados.registrar("bipada-segurada", { texto });
+    return this.codigo(texto);
   }
 
   /** Traz o quiosque de volta para frente com foco (depois do robô o Windows pode deixar o foco no PDV+). */

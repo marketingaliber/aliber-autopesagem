@@ -6,6 +6,7 @@
 #   clicar   -> clique esquerdo em x,y (pixels da tela)
 #   teclas   -> lista de teclas: enter, esc, back, ctrl+a, ctrl+s, 0..9
 #   texto    -> digita texto (unicode)
+#   gancho   -> leitor em modo teclado: bipada com o foco fora do quiosque vai para o quiosque ({"evento":"codigo"})
 # Nada aqui le ou grava o banco do PDV+: so tela, teclado e mouse, como um operador.
 param([string]$Processos = "pdv_mais")
 $ErrorActionPreference = "Stop"
@@ -16,6 +17,8 @@ Add-Type -AssemblyName System.Drawing
 Add-Type -TypeDefinition @"
 using System;
 using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
 public static class AliberTela {
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
@@ -200,6 +203,120 @@ public static class AliberTela {
     GetWindowThreadProcessId(f, out a);
     GetWindowThreadProcessId(h, out b);
     return a != 0 && a == b;
+  }
+}
+
+// GANCHO DE TECLADO (leitor em modo teclado). Com o quiosque NA TELA e o foco em OUTRO programa (o PDV+ durante o
+// lançamento do robô, ou foco perdido), as teclas FÍSICAS de caractere e o Enter não chegam nesse programa: ficam
+// aqui e, se vieram rápidas como as de um leitor, viram {"evento":"codigo"} para o quiosque (Galpão 10/12: as
+// bipadas iam para a busca de comandas do PDV+). Passam sempre: teclas do robô (SendInput = injetadas), atalhos
+// com Ctrl/Alt/Win, Shift, setas e F1-F12, e tudo quando o quiosque está escondido (modo técnico) ou o foco está
+// no próprio programa (quiosque/painel).
+public static class AliberGancho {
+  delegate IntPtr Proc(int n, IntPtr w, IntPtr l);
+  [StructLayout(LayoutKind.Sequential)] struct KB { public uint vk; public uint scan; public uint flags; public uint time; public IntPtr extra; }
+  [StructLayout(LayoutKind.Sequential)] struct MSG { public IntPtr hwnd; public uint msg; public IntPtr w; public IntPtr l; public uint time; public int x; public int y; }
+  [DllImport("user32.dll", SetLastError = true)] static extern IntPtr SetWindowsHookEx(int id, Proc fn, IntPtr mod, uint tid);
+  [DllImport("user32.dll")] static extern IntPtr CallNextHookEx(IntPtr h, int n, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] static extern int GetMessage(out MSG m, IntPtr h, uint a, uint b);
+  [DllImport("kernel32.dll")] static extern IntPtr GetModuleHandle(string nome);
+  [DllImport("user32.dll")] static extern short GetAsyncKeyState(int vk);
+  [DllImport("user32.dll")] static extern short GetKeyState(int vk);
+
+  static Proc fn = Gancho;                    // referência fixa: o coletor de lixo não pode levar o delegate
+  static IntPtr gancho = IntPtr.Zero;
+  static Thread linha = null;
+  static string erro = null;
+  public static volatile IntPtr Quiosque = IntPtr.Zero;   // janela do quiosque; Zero = desligado
+  public static volatile uint PidQuiosque = 0;            // processo do quiosque (o painel é do mesmo processo)
+  public static volatile int Seguradas = 0;               // teclas seguradas desde que o ajudante abriu
+  public static volatile int Codigos = 0;                 // códigos mandados para o quiosque
+  public static int MaxIntervaloMs = 80;                  // leitor: ~5-30 ms entre teclas; pessoa: bem mais
+  static readonly StringBuilder buf = new StringBuilder();
+  static uint ultima = 0;
+
+  /** Instala o gancho numa linha própria com laço de mensagens (obrigatório no WH_KEYBOARD_LL). */
+  public static string Iniciar() {
+    if (linha != null) return gancho != IntPtr.Zero ? "ok" : (erro ?? "sem resposta");
+    ManualResetEvent pronto = new ManualResetEvent(false);
+    linha = new Thread(delegate () {
+      gancho = SetWindowsHookEx(13, fn, GetModuleHandle(null), 0);
+      if (gancho == IntPtr.Zero) erro = "SetWindowsHookEx falhou (" + Marshal.GetLastWin32Error() + ")";
+      pronto.Set();
+      if (gancho == IntPtr.Zero) return;
+      MSG m;
+      while (GetMessage(out m, IntPtr.Zero, 0, 0) > 0) { }
+    });
+    linha.IsBackground = true;
+    linha.Start();
+    pronto.WaitOne(3000);
+    return gancho != IntPtr.Zero ? "ok" : (erro ?? "sem resposta");
+  }
+
+  static char Caractere(uint vk) {
+    if (vk >= 0x30 && vk <= 0x39) return (char)('0' + (vk - 0x30));
+    if (vk >= 0x60 && vk <= 0x69) return (char)('0' + (vk - 0x60));          // teclado numérico
+    if (vk >= 0x41 && vk <= 0x5A) {
+      bool maiuscula = ((GetAsyncKeyState(0x10) & 0x8000) != 0) ^ ((GetKeyState(0x14) & 1) != 0);
+      return (char)((maiuscula ? 'A' : 'a') + (vk - 0x41));
+    }
+    switch (vk) { case 0xBD: case 0x6D: return '-'; case 0xBE: case 0x6E: return '.'; case 0xBF: case 0x6F: return '/'; case 0x20: return ' '; }
+    return '\0';
+  }
+
+  static bool Apertada(int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }
+
+  /**
+   * A decisão, sem Windows (dá para testar): true = segurar a tecla (não chega no outro programa).
+   * Segura só tecla física de caractere/Enter, com o quiosque na tela, o foco fora dele e sem Ctrl/Alt/Win.
+   * Junta as teclas que vêm rápidas (leitor); no Enter devolve o código no parâmetro codigo. Pausa > MaxIntervaloMs
+   * entre teclas = pessoa digitando: a tecla é segurada do mesmo jeito, mas não vira código.
+   */
+  public static bool Decidir(bool fisica, bool quiosqueNaTela, bool focoNoQuiosque, bool atalho, uint vk, char c, bool descendo, uint tempo, out string codigo) {
+    codigo = null;
+    if (!fisica || !quiosqueNaTela || focoNoQuiosque || atalho) return false;
+    bool enter = vk == 0x0D;
+    if (!enter && c == '\0') return false;
+    if (descendo) {
+      lock (buf) {
+        if (buf.Length > 0 && unchecked(tempo - ultima) > (uint)MaxIntervaloMs) buf.Length = 0;
+        ultima = tempo;
+        if (enter) { string cod = buf.ToString(); buf.Length = 0; if (cod.Length > 0) codigo = cod; }
+        else if (buf.Length < 64) buf.Append(c);
+      }
+    }
+    return true;
+  }
+
+  static IntPtr Gancho(int n, IntPtr w, IntPtr l) {
+    try {
+      IntPtr q = Quiosque;
+      if (n >= 0 && q != IntPtr.Zero) {
+        KB k = (KB)Marshal.PtrToStructure(l, typeof(KB));
+        if ((k.flags & 0x10) == 0) {                                           // física (as do robô são injetadas)
+          bool naTela = AliberTela.IsWindowVisible(q) && !AliberTela.IsIconic(q);
+          uint pid;
+          AliberTela.GetWindowThreadProcessId(AliberTela.GetForegroundWindow(), out pid);
+          bool atalho = Apertada(0x11) || Apertada(0x12) || Apertada(0x5B) || Apertada(0x5C);
+          long msg = w.ToInt64();
+          bool descendo = msg == 0x100 || msg == 0x104;
+          string codigo;
+          if (Decidir(true, naTela, pid == PidQuiosque, atalho, k.vk, k.vk == 0x0D ? '\0' : Caractere(k.vk), descendo, k.time, out codigo)) {
+            if (descendo) Seguradas++;
+            if (codigo != null) Avisar(codigo);
+            return (IntPtr)1;                                                   // segura: não chega no outro programa
+          }
+        }
+      }
+    } catch { }
+    return CallNextHookEx(gancho, n, w, l);
+  }
+
+  static void Avisar(string cod) {
+    Codigos++;
+    string s = "{\"evento\":\"codigo\",\"texto\":\"" + cod.Replace("\\", "").Replace("\"", "") + "\"}";
+    // fora do gancho (que precisa responder rápido); Console.Out é sincronizado: não mistura com as respostas
+    ThreadPool.QueueUserWorkItem(delegate (object o) { try { Console.Out.WriteLine(s); Console.Out.Flush(); } catch { } });
   }
 }
 "@
@@ -476,6 +593,20 @@ while ($true) {
         $alvo = [IntPtr]([long]$c.hwnd)
         $ok = [AliberTela]::SetWindowPos($alvo, [IntPtr](-1), 0, 0, 0, 0, 0x0013)
         Responder ([ordered]@{ id = $id; ok = $ok })
+      }
+      "gancho" {
+        # leitor em modo teclado: bipada com o foco fora do quiosque vai para o quiosque, nunca para o PDV+
+        # (ver AliberGancho). ligado=false ou sem hwnd = deixa todas as teclas passarem.
+        $estado = [AliberGancho]::Iniciar()
+        $q = [IntPtr]::Zero
+        $p = [uint32]0
+        if ($c.ligado -and $c.hwnd -and $c.hwnd -ne "0") {
+          $q = [IntPtr]([long]$c.hwnd)
+          [void][AliberTela]::GetWindowThreadProcessId($q, [ref]$p)
+        }
+        [AliberGancho]::PidQuiosque = $p
+        [AliberGancho]::Quiosque = $q
+        Responder ([ordered]@{ id = $id; ok = ($estado -eq "ok"); gancho = $estado; ligado = ($q -ne [IntPtr]::Zero); pid = $p; seguradas = [AliberGancho]::Seguradas; codigos = [AliberGancho]::Codigos })
       }
       "teclado" {
         Responder ([ordered]@{ id = $id; ok = $true; quem = [AliberTela]::QuemTemTeclado() })

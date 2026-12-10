@@ -42,6 +42,7 @@ const tecnico = {
       // com o modo técnico ligado — o robô parado esperando sem ninguém perceber (teste de 09/12)
       quiosque.hide();
     }
+    srv?.gancho({ ligado: false }).catch(() => {});   // técnico mexendo no PDV+: o teclado é dele
     clearTimeout(this.timer); this.timer = setTimeout(() => this.desligar(), VOLTA_TECNICO_MS);
     montarMenu();
   },
@@ -105,7 +106,9 @@ function abrirQuiosque() {
   if (quiosque && !quiosque.isDestroyed()) {
     quiosque.restore(); quiosque.show();
     if (!process.env.ALIBER_DEV) quiosque.setFullScreen(true);
-    vidro.preparar(); quiosque.focus(); return;
+    vidro.preparar(); quiosque.focus();
+    srv?.gancho({ hwnd: hwndDe(quiosque), ligado: true }).catch(() => {});
+    return;
   }
   const d = screen.getPrimaryDisplay();
   quiosque = new BrowserWindow({
@@ -119,8 +122,12 @@ function abrirQuiosque() {
   quiosque.webContents.on("before-input-event", (_e, i) => {
     if (i.type === "keyDown" && i.key === "F11") quiosque.setFullScreen(!quiosque.isFullScreen());
   });
-  quiosque.once("ready-to-show", () => vidro.preparar());
-  quiosque.on("closed", () => { quiosque = null; });
+  quiosque.once("ready-to-show", () => {
+    vidro.preparar();
+    // gancho de teclado: bipada com o foco no PDV+ (robô lançando, foco perdido) vem para o quiosque
+    srv?.gancho({ hwnd: hwndDe(quiosque), ligado: !tecnico.ligado }).catch(() => {});
+  });
+  quiosque.on("closed", () => { quiosque = null; srv?.gancho({ ligado: false }).catch(() => {}); });
 }
 
 /*

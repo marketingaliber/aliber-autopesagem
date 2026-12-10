@@ -39,11 +39,7 @@ export class AjudanteTela {
       buf += d; let k;
       while ((k = buf.indexOf("\n")) >= 0) {
         const l = buf.slice(0, k).trim(); buf = buf.slice(k + 1);
-        if (!l) continue;
-        let j; try { j = JSON.parse(l); } catch { continue; }
-        if (j.pronto) { this._prontoOk?.(j); continue; }
-        const f = this.fila.get(j.id);
-        if (f) { this.fila.delete(j.id); clearTimeout(f.t); f.ok(j); }
+        this.receber(l);
       }
     });
     p.stderr.setEncoding("utf8");
@@ -55,6 +51,19 @@ export class AjudanteTela {
       this.fila.clear();
     });
     return this.pronto;
+  }
+
+  /**
+   * Uma linha do ajudante: {pronto} quando abre (aoPronto: religar o gancho depois de reiniciar), {evento} sem
+   * pedido (o gancho de teclado manda {"evento":"codigo","texto":...}: aoEvento) ou a resposta de um comando (id).
+   */
+  receber(l) {
+    if (!l) return;
+    let j; try { j = JSON.parse(l); } catch { return; }
+    if (j.pronto) { this._prontoOk?.(j); try { this.aoPronto?.(j); } catch {} return; }
+    if (j.evento) { try { this.aoEvento?.(j); } catch {} return; }
+    const f = this.fila.get(j.id);
+    if (f) { this.fila.delete(j.id); clearTimeout(f.t); f.ok(j); }
   }
 
   async cmd(obj, tempoMs = 20000) {

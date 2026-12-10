@@ -10,10 +10,10 @@ import { Fila } from "../core/fila.js";
 import { Robo, ErroRobo, confere, esperado, conferenciaPdv } from "../core/robo.js";
 import { MontadorTeclado, separarCodigos } from "../core/leitor.js";
 import { lerCatalogo, itensDaComanda, tipoImagem } from "../core/pdv.js";
-import { executorTelaPdv, reconhecer, termoBusca, passosDoPedido, botoesQuantidade, normalizarOcr, numeroNoCampo } from "../core/telapdv.js";
+import { executorTelaPdv, reconhecer, termoBusca, passosDoPedido, botoesQuantidade, normalizarOcr, numeroNoCampo, AjudanteTela } from "../core/telapdv.js";
 import { PdvFalso } from "./pdvfalso.js";
 import { gerarRelatorio } from "../core/relatorio.js";
-import { Servico } from "../core/servico.js";
+import { Servico, ganchoDeveLigar } from "../core/servico.js";
 
 let falhas = 0, ok = 0;
 const testes = [];
@@ -149,6 +149,36 @@ teste("Bebida bipada: foto grande 'Adicionado!' por 3 s; aviso, peso e 'Registra
   pesar(b, fluxo, null, 900);
   e = fluxo.codigo("12");                                              // comanda: "Registrado!" sem foto
   assert.equal(e.fase, "concluido"); assert.equal(e.adicionado, null);
+});
+
+teste("Gancho de teclado (Galpão 10/12): bipada segurada fora do quiosque entra no pedido e fica no registro", async () => {
+  // regra de ligar
+  assert.equal(ganchoDeveLigar({ leitor: { modo: "teclado" } }, true), true);
+  assert.equal(ganchoDeveLigar({ leitor: {} }, true), true, "padrão: modo teclado e segurar ligado");
+  assert.equal(ganchoDeveLigar({ leitor: { modo: "serial" } }, true), false, "leitor serial não digita: sem gancho");
+  assert.equal(ganchoDeveLigar({ leitor: { modo: "teclado", segurarBipadas: false } }, true), false, "desmarcado no Técnico");
+  assert.equal(ganchoDeveLigar({ leitor: { modo: "teclado" } }, false), false, "modo técnico / quiosque fechado");
+  // ajudante: linha de evento vai para aoEvento, "pronto" para aoPronto, resposta para quem pediu
+  const aj = new AjudanteTela(); const eventos = []; let prontos = 0;
+  aj.aoEvento = (j) => eventos.push(j); aj.aoPronto = () => prontos++;
+  aj.receber('{"pronto":true,"ocr":true}'); aj.receber('{"evento":"codigo","texto":"78908901"}'); aj.receber("lixo"); aj.receber("");
+  let resposta = null; aj.fila.set(7, { ok: (j) => (resposta = j), falha: () => {}, t: null });
+  aj.receber('{"id":7,"ok":true,"gancho":"ok"}');
+  assert.equal(prontos, 1); assert.deepEqual(eventos, [{ evento: "codigo", texto: "78908901" }]); assert.equal(resposta.gancho, "ok");
+  // serviço com o robô do PDV+: o evento do ajudante vira bebida no quiosque
+  const dir = pasta();
+  fs.writeFileSync(path.join(dir, "config.json"), JSON.stringify({ robo: { modo: "pdv" }, produtoKg: "1" }));
+  Date.now = DateNowReal;
+  const srv = new Servico({ pasta: dir, lerCat: async () => null });
+  try {
+    srv.cat = { produtos: new Map([["78908901", { codigo: "109", nome: "Coca-Cola mini 200ml", preco: 5 }]]), comandas: new Set([2]), lidoEm: Date.now() };
+    srv.ajudante.receber('{"evento":"codigo","texto":"78908901"}');
+    await new Promise((r) => setTimeout(r, 30));
+    assert.deepEqual(srv.fluxo.estado().bebidas.map((b) => [b.codigo, b.qtd]), [["109", 1]]);
+    const reg = fs.readFileSync(path.join(dir, fs.readdirSync(dir).find((f) => f.startsWith("registro-"))), "utf8");
+    assert.match(reg, /"evento":"bipada-segurada","dados":\{"texto":"78908901"\}/);
+    assert.equal(await srv.gancho({ hwnd: "123", ligado: true }), false, "fora do Windows não chama o ajudante");
+  } finally { srv.robo.parar?.(); srv.ajudante?.parar(); Date.now = () => agora; }
 });
 
 teste("Quiosque recebe o endereço da foto do PDV+ (o pedido da fila não leva foto)", () => {

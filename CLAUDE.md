@@ -201,6 +201,34 @@ não programa: explique em português simples, com passo a passo, e entregue sem
     caractere de cursor no fim; "II III" (lixo "1111") não passa. Na reserva por mensagem o "apagar" agora vai
     por tecla de verdade (por mensagem não apaga e o número era somado: "1111" na foto). Título "Comanda 1 1"
     também vale 11. Teste: PdvFalso `umComoI` (reproduz a mensagem exata na versão antiga).
+- 0.2.8 (10/12 manhã, PC de teste do Galpão; PDV+ atualizou sozinho para 20.6.0 em 09/12 22h, banco v145):
+  - BASE CENTRALIZADA NA NUVEM ligada no PDV+ do quiosque em 10/12 09:48 (tabela `base_centralizada`: dispositivo
+    6, ambiente_servidor_cloud=1). Produtos, pontos de impressão etc. são os MESMOS de todos os aparelhos do
+    restaurante: mudar no cadastro muda para todos. Depois da sincronização o banco ficou com 15 fotos (eram 110)
+    e NENHUMA bebida com código de barras tem foto: a foto grande do quiosque não aparece (como planejado: sem
+    foto = como antes). Para voltar, cadastrar as fotos no PDV+. 35 bebidas ganharam código de barras.
+  - PAPEL NA ELGIN i9 depois do robô salvar: é o PEDIDO DE PRODUÇÃO do PDV+, não este programa (que não imprime
+    nada). Todos os 130 produtos estão no ponto de impressão "BAR" (`config_ponto_impressao`: BALCÃO
+    192.168.2.11:9101, BAR 192.168.2.12:9102; `produto.id_config_ponto_impressao`). Salvar comanda = imprime no
+    ponto do produto, igual garçom. Não há opção por aparelho (`config_dispositivo` só tem tela ativa/auditoria).
+    Solução no cadastro do PDV+ (decisão do dono, vale para todos): tirar o ponto do ALMOÇO; bebidas só se o bar
+    não precisar do pedido. NÃO resolver no robô (regra do fornecedor: lançar pela tela como um operador).
+  - BIPADA CAINDO NO PDV+ ("os códigos de barras estão sendo digitados na pesquisa de comandas"): leitor em modo
+    teclado digita na janela com foco. Durante o lançamento (vidro: quiosque sem foco, ~8 s) ou com o foco perdido,
+    ia para o PDV+ (e podia até lançar a bebida na comanda errada pela busca + Enter). GANCHO DE TECLADO no
+    ajudante (`AliberGancho` no robo.ps1, WH_KEYBOARD_LL numa linha própria com laço de mensagens): com o
+    quiosque VISÍVEL e o foco em OUTRO processo, segura as teclas físicas de caractere/Enter (as do robô são
+    "injetadas" e passam; Ctrl/Alt/Win, Shift, setas e F passam; quiosque escondido no modo técnico = tudo passa;
+    foco no quiosque ou no painel = tudo passa, o quiosque lê sozinho). Teclas rápidas (< 80 ms, leitor) + Enter =
+    `{"evento":"codigo","texto"}` no stdout (Console.Out é sincronizado) → `AjudanteTela.receber` → `aoEvento` →
+    `Servico.bipadaSegurada` (registro `bipada-segurada`) → `codigo()` igual ao leitor serial. Pessoa digitando
+    devagar: segurado e descartado. `Servico.gancho({hwnd, ligado})` vem do main.js (quiosque pronto/aberto: liga;
+    modo técnico/fechado: desliga); ajudante reabriu (`aoPronto`) = religa. Desliga com leitor serial ou Técnico >
+    "Leitor em modo teclado: ... vai para o quiosque" desmarcado (`leitor.segurarBipadas`). Só no modo vidro (no
+    modo "esconder o quiosque" o quiosque some durante o lançamento e o gancho não segura). Teste da decisão sem
+    Windows: `testes/GanchoTeste.cs` com Mono (comando no topo do arquivo; apt mono-mcs + mono-runtime).
+  - Robô achou o PDV+ na tela de CADASTRO "Produtos" (técnico cadastrou os códigos de barras e deixou lá): parou
+    sem lançar (certo). Deixar o PDV+ na tela Comandas.
 - Comanda 1 do PC do dono ficou com itens de teste (ALMOÇO 0,452 + FANTA 2L): o dono cancela.
 - UMA TELA SÓ, sem hardware (pedido do dono): MODO VIDRO (app/main.js `vidro`). Quiosque sempre por cima,
   em tela cheia, `setContentProtection` (fora das capturas: o OCR enxerga o PDV+ por baixo). Durante o
@@ -225,10 +253,10 @@ não programa: explique em português simples, com passo a passo, e entregue sem
   %LOCALAPPDATA%\Programs, sem admin) mata o processo, instala e, em modo silencioso, abre o programa de novo.
   Motivo: o wine quebrou no ambiente (free(): invalid pointer mesmo com TMPDIR) e o electron-builder precisa dele
   para o NSIS. O electron-builder só é usado para gerar `instalador/win-unpacked` (falha no fim, tudo bem).
-- Gerar versão: aumentar version; `npx electron-builder --win nsis --x64 --publish never` (gera win-unpacked; o
-  erro do wine no fim é esperado) OU copiar app/core/panel/package.json para win-unpacked/resources/app; depois
-  `NSISDIR=$N $N/linux/makensis -DVERSAO=X.Y.Z -DORIGEM=instalador/win-unpacked ferramentas/instalador.nsi`
-  (N = ~/.cache/electron-builder/nsis-3.0.4.1/*). Ícone do .exe fica o padrão do Electron (rcedit precisa de wine).
+- Gerar versão (jeito usado desde a 0.2.6, sem wine): aumentar version; `npx electron-builder --win dir --x64
+  -c.win.signAndEditExecutable=false --publish never` (gera instalador/win-unpacked) e `makensis -V2 -DVERSAO=X.Y.Z
+  -DORIGEM=instalador/win-unpacked ferramentas/instalador.nsi` (makensis do Ubuntu: `apt-get install nsis`).
+  Conferir com `7z x` do .exe que resources/app tem os arquivos novos. Ícone do .exe fica o padrão do Electron.
 - Publicar: ramo `versao-X.Y.Z` só com `AliberAutopesagem-Instalador.exe` (renomeado) e `NOTAS.md`; disparar
   `gh api -X POST repos/marketingaliber/aliber-autopesagem/actions/workflows/publicar.yml/dispatches -f ref=main -f 'inputs[versao]=X.Y.Z'`
   ou o dono clica em Actions > Publicar versão. O workflow cria a release e apaga o ramo.

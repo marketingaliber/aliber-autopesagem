@@ -14,7 +14,8 @@ export const PADRAO = {
     protocolo: "auto", intervaloMs: 300, casasDecimais: 3, capacidadeKg: 15 },
   prato: { ...PADRAO_PRATO },
   fluxo: { ...PADRAO_FLUXO },
-  leitor: { modo: "teclado", porta: "COM3", baud: 9600 },
+  // segurarBipadas: com o quiosque na tela e o foco em outro programa (PDV+), a bipada vai para o quiosque (gancho)
+  leitor: { modo: "teclado", porta: "COM3", baud: 9600, segurarBipadas: true },
   // processos: processo do PDV+ (pdv_mais.exe); quiosqueDurante: "vidro" (quiosque fica por cima) ou "esconder"
   robo: { modo: "simulacao", processos: "pdv_mais", quiosqueDurante: "vidro" },
 };
