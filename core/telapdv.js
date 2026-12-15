@@ -812,6 +812,8 @@ export function executorTelaPdv({ ajudante = new AjudanteTela(), registrar = () 
   return {
     nome: "pdv",
     usaTela: true,
+    /** O robô está clicando com o mouse de verdade (e não por mensagem)? Aí o quiosque tem que deixar o clique passar. */
+    get cliqueReal() { return modoClique !== "msg"; },
     ultimaTrilha() { return trilha.slice(-80); },
     get aoProgresso() { return aoProgresso; },
     set aoProgresso(fn) { aoProgresso = fn; },

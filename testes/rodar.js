@@ -501,12 +501,67 @@ teste("Fila: descartar todas as pendências (ou todos os erros/conferir) de uma 
 });
 
 teste("Robô espera no modo técnico e com o atendente mexendo no painel", () => {
-  const ctx = { fluxo: { fase: "inicio", sit: { estado: "vazia" }, ultimaAtividade: Date.now() - 10000 }, balanca: { status: () => ({}) } };
+  const ctx = { fluxo: { fase: "inicio", sit: { estado: "vazia" }, ultimaAtividade: Date.now() - 10000 }, balanca: { status: () => ({}) }, modoDurante: () => "aguarde" };
   const motivo = () => Servico.prototype.motivoOcupado.call(ctx);
   assert.equal(motivo(), null);
   ctx.modoTecnico = { ligado: true }; assert.match(motivo(), /modo técnico/);
   ctx.modoTecnico = null; ctx.painelEmUso = () => true; assert.match(motivo(), /painel/);
   ctx.painelEmUso = () => false; assert.equal(motivo(), null);
+});
+
+teste("0.3.2: robô lança EM SEGUNDO PLANO (sem tela Aguarde) só com a bipada protegida; senão volta para o Aguarde", async () => {
+  const cfg = (leitor, durante = "fundo") => ({ leitor: { modo: leitor, segurarBipadas: true }, robo: { modo: "pdv", quiosqueDurante: durante } });
+  const ctx = (c, extra = {}) => ({ cfg: c, ganchoQuer: true, ganchoAtivo: false, robo: { forcarAguarde: false, executor: { cliqueReal: false } }, ...extra });
+  const modo = (x) => Servico.prototype.modoDurante.call(x);
+  assert.equal(modo(ctx(cfg("serial"))), "fundo", "leitor serial: bipada nem passa pelo teclado");
+  assert.equal(modo(ctx(cfg("teclado"))), "aguarde", "gancho não confirmado");
+  assert.equal(modo(ctx(cfg("teclado"), { ganchoAtivo: true })), "fundo", "gancho confirmado");
+  assert.equal(modo(ctx({ ...cfg("teclado"), leitor: { modo: "teclado", segurarBipadas: false } }, { ganchoAtivo: true })), "aguarde", "opção de segurar bipadas desmarcada");
+  assert.equal(modo(ctx(cfg("serial", "aguarde"))), "aguarde"); assert.equal(modo(ctx(cfg("serial", "esconder"))), "esconder");
+  assert.equal(modo(ctx(cfg("serial"), { robo: { forcarAguarde: true, executor: {} } })), "aguarde", "fundo falhou: próxima no Aguarde");
+  assert.equal(modo(ctx(cfg("serial"), { robo: { forcarAguarde: false, executor: { cliqueReal: true } } })), "aguarde", "clique de mouse de verdade");
+  // em segundo plano o robô não espera o cliente terminar
+  const ocupado = { ...ctx(cfg("serial")), fluxo: { fase: "pesando", sit: { estado: "estabilizando" }, ultimaAtividade: Date.now() }, balanca: { status: () => ({}) }, modoDurante: () => "fundo" };
+  assert.equal(Servico.prototype.motivoOcupado.call(ocupado), null);
+  ocupado.modoDurante = () => "aguarde"; assert.match(Servico.prototype.motivoOcupado.call(ocupado), /cliente usando/);
+  ocupado.modoTecnico = { ligado: true }; ocupado.modoDurante = () => "fundo"; assert.match(Servico.prototype.motivoOcupado.call(ocupado), /modo técnico/);
+  // robô: avisa o vidro do modo; falhou sem lançar em fundo = próxima tentativa no Aguarde; deu certo no Aguarde = volta
+  const f = new Fila(pasta());
+  f.adicionar({ comanda: 3, prato: null, bebidas: [{ codigo: "1", qtd: 1 }] });
+  const vidros = []; let falhar = true;
+  const robo = new Robo({ fila: f, conferencia: conferenciaSimuladaTeste(), vidro: { ligar: (m) => vidros.push("ligar " + m), desligar: (m) => vidros.push("desligar " + m) },
+    executor: { usaTela: true, async lancar() { if (falhar) throw new ErroRobo("Digitei a comanda 3, mas...", { nadaLancado: true }); } } });
+  robo.modoTela = () => (robo.forcarAguarde ? "aguarde" : "fundo");
+  await robo.ciclo();
+  assert.deepEqual(vidros, ["ligar fundo", "desligar fundo"]); assert.equal(robo.forcarAguarde, true);
+  andar(31000); falhar = false; await robo.ciclo();
+  assert.deepEqual(vidros.slice(2), ["ligar aguarde", "desligar aguarde"]); assert.equal(robo.forcarAguarde, false);
+  // config antiga "vidro" vira "fundo"
+  const d = pasta();
+  fs.writeFileSync(path.join(d, "config.json"), JSON.stringify({ robo: { modo: "pdv", quiosqueDurante: "vidro" } }));
+  const dadosMod = await import("../core/dados.js");
+  dadosMod.iniciar(d);
+  assert.equal(dadosMod.config().robo.quiosqueDurante, "fundo");
+  assert.equal(dadosMod.config().robo.modo, "pdv", "leu mesmo o arquivo");
+});
+
+teste("Comanda 16 do teste do dono (15/12): tirou e PÔS DE VOLTA o mesmo prato antes da comanda = cobra 1 vez", () => {
+  const { b, fluxo, fila, pendentes, registro } = montar();
+  pesar(b, fluxo, 0.434, 3500); fluxo.codigo("7894900011517");     // prato + bebida
+  pesar(b, fluxo, null, 300);                                       // tirou...
+  let e = pesar(b, fluxo, 0.434, 3500);                             // ...e pôs de volta (mesmo peso)
+  assert.equal(e.frase, "Este prato já foi pesado"); assert.ok(registro.some(([ev]) => ev === "prato-voltou"));
+  e = fluxo.codigo("016");
+  assert.equal(fila.length, 1); assert.equal(fila[0].prato.liquidoKg, 0.434); assert.equal(fila[0].bebidas[0].qtd, 1);
+  andar(1000); e = fluxo.codigo("016");                             // bipou de novo
+  andar(5000); e = pesar(b, fluxo, 0.434, 3000); pesar(b, fluxo, null, 300); andar(30000); fluxo.tick();
+  assert.equal(fila.length, 1, "nenhum 2º pedido"); assert.equal(pendentes.length, 0, "nem pendente duplicado");
+  // DEPOIS da comanda, pôr o mesmo prato de novo é prato novo (o teste com um prato só continua funcionando)
+  e = pesar(b, fluxo, 0.434, 3500); assert.equal(e.fase, "retire");
+  // peso diferente com o anterior esperando a comanda continua sendo "prato anterior sem comanda"
+  const m = montar();
+  pesar(m.b, m.fluxo, 0.5, 3500); pesar(m.b, m.fluxo, null, 300);
+  e = pesar(m.b, m.fluxo, 0.7, 3500); assert.match(e.frase, /prato anterior/i);
 });
 
 teste("Fila: grava em disco, sobrevive a reinício e marca dúvida se caiu no meio", () => {

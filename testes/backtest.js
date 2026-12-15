@@ -103,6 +103,12 @@ function roteiro(S, nClientes) {
         bipar(S.entre(500, 2000), fmt()); jaBipou = true; c.erros.push("deixou-prato");
         passo(S.entre(22000, 40000), { tipo: "tirar" });
       } else tirar(0);
+      if (!jaBipou && S.chance(0.06)) {
+        // tira e PÕE DE VOLTA o mesmo prato antes da comanda (comanda 16 do teste do dono, 15/12): é UM prato
+        passo(S.entre(800, 3000), { tipo: "por", kg: c.prato });
+        passo(S.entre(3800, 6500), { tipo: "tirar" });
+        c.erros.push("recolocou-prato");
+      }
       if (!jaBipou && S.chance(0.05)) {
         // 2º prato antes da comanda: o quiosque pede a comanda do 1º; o 2º vira outro pedido da mesma comanda
         por(S.entre(1000, 4000), r3(S.entre(0.1, 0.8)));
@@ -166,12 +172,12 @@ export function simularQuiosque(semente, { fila = null, espiar = null } = {}) {
         return p ? { status: "aguardando" } : null;
       },
       registrar: (ev, d) => {
-        eventos.push({ t: agora - BASE, ev, d, cliente: atual });
+        eventos.push({ t: agora - BASE, ev, d, cliente: atual, n: eventos.length });
         if (ev === "prato") {
-          contrib.push({ tipo: "prato", cliente: naBalanca?.cliente, kg: d.liquidoKg, colocacao: naBalanca?.n, alvo: naBalanca?.kg, t: agora - BASE });
+          contrib.push({ tipo: "prato", cliente: naBalanca?.cliente, kg: d.liquidoKg, colocacao: naBalanca?.n, alvo: naBalanca?.kg, t: agora - BASE, n: eventos.length - 1 });
           if (naBalanca) regPorColocacao.set(naBalanca.n, (regPorColocacao.get(naBalanca.n) || 0) + 1);
         }
-        if (ev === "bebida") contrib.push({ tipo: "bebida", cliente: atual, codigo: d, dupla: !!acaoAtual?.dupla, t: agora - BASE });
+        if (ev === "bebida") contrib.push({ tipo: "bebida", cliente: atual, codigo: d, dupla: !!acaoAtual?.dupla, t: agora - BASE, n: eventos.length - 1 });
         if (ev === "comanda") comandaDe = { numero: d, cliente: atual };
         if (ev === "descartado") contrib = [];
       },
@@ -241,7 +247,7 @@ export function simularQuiosque(semente, { fila = null, espiar = null } = {}) {
     // continuou o mesmo pedido. Dono que bipou a comanda dele depois e mesmo assim o item foi parar em outra
     // comanda = VIOLAÇÃO.
     const comandasAceitas = eventos.filter((x) => x.ev === "comanda");
-    const abandonado = (c) => !comandasAceitas.some((x) => x.cliente === c.cliente && x.t >= c.t);
+    const abandonado = (c) => !comandasAceitas.some((x) => x.cliente === c.cliente && x.n > c.n);   // ordem dos eventos (mesmo instante não conta)
     const risco = { bebida: 0, prato: 0 };
     for (const p of pedidos) {
       if (!COMANDAS.includes(p.comanda)) v.push(`pedido para comanda que não existe: ${p.comanda}`);

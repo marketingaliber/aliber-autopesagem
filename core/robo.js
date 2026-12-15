@@ -67,8 +67,11 @@ export function conferenciaPdv(pastaPdv, { ler = itensDaComanda, tempoLimiteMs =
 export const conferenciaSimulada = { async antes() { return { itens: [] }; }, async depois() { return { ok: true, faltam: [], novos: [] }; } };
 
 export class Robo {
-  constructor({ fila, executor, conferencia, registrar = () => {}, intervaloMs = 300, vidro = null, podeUsarTela = () => true, motivoOcupado = () => null }) {
-    Object.assign(this, { fila, executor, conferencia, registrar, intervaloMs, vidro, podeUsarTela, motivoOcupado });
+  constructor({ fila, executor, conferencia, registrar = () => {}, intervaloMs = 300, vidro = null, podeUsarTela = () => true, motivoOcupado = () => null, modoTela = () => "aguarde" }) {
+    Object.assign(this, { fila, executor, conferencia, registrar, intervaloMs, vidro, podeUsarTela, motivoOcupado, modoTela });
+    // 0.3.2: lançamento "em segundo plano" (quiosque funcionando por cima) que falhou sem lançar nada = a próxima
+    // tentativa usa a tela "Aguarde" (jeito antigo, com o quiosque parado), por garantia
+    this.forcarAguarde = false;
     this.forcar = null; this.esperaDesde = 0; this.motivoEspera = null;
     this.ocupado = false; this.pausado = null; this.timer = null; this.atual = null; this.ultimoErro = null; this.esperandoQuiosque = false;
     this.progresso = null;   // { fracao 0..1, texto } enquanto lança (barrinha do quiosque)
@@ -145,12 +148,18 @@ export class Robo {
       this.ultimo = { ok: false, comanda: item.comanda, texto: `Comanda ${item.comanda}: ${e.message}`, em: Date.now() };
       return;
     }
+    let modo = null;
     try {
-      // MODO VIDRO: só durante o lançamento real o quiosque deixa os cliques passarem para o PDV+ por baixo dele
-      if (this.vidro && this.executor.usaTela) this.vidro.ligar();
-      try { await this.executor.lancar(item); } finally { if (this.vidro && this.executor.usaTela) this.vidro.desligar(); }
+      // MODO VIDRO: durante o lançamento o teclado do robô vai para o PDV+ por baixo do quiosque. "fundo" = o
+      // quiosque continua funcionando (o cliente nem espera); "aguarde" = tela "Aguarde um instante" (jeito antigo)
+      modo = this.executor.usaTela ? this.modoTela() : null;
+      if (modo) this.registrar("robo-modo", { comanda: item.comanda, modo });
+      if (this.vidro && this.executor.usaTela) this.vidro.ligar(modo);
+      try { await this.executor.lancar(item); } finally { if (this.vidro && this.executor.usaTela) this.vidro.desligar(modo); }
+      if (modo === "aguarde") this.forcarAguarde = false;
     } catch (e) {
       const seguro = e instanceof ErroRobo && e.nadaLancado;
+      if (seguro && modo === "fundo") this.forcarAguarde = true;
       // passo a passo do que o robô viu e a foto da tela do PDV+ (para o relatório do suporte)
       const diagnostico = e.trilha || e.foto ? { trilha: (e.trilha || []).slice(-60), foto: e.foto || null, em: new Date(Date.now()).toISOString() } : undefined;
       this.fila.marcar(item.id, seguro ? "erro" : "duvida", { erro: e.message, ultimoErro: e.message, nadaLancado: seguro, ...(diagnostico ? { diagnostico } : {}) });

@@ -232,8 +232,13 @@ public static class AliberGancho {
   public static volatile int Seguradas = 0;               // teclas seguradas desde que o ajudante abriu
   public static volatile int Codigos = 0;                 // códigos mandados para o quiosque
   public static int MaxIntervaloMs = 80;                  // leitor: ~5-30 ms entre teclas; pessoa: bem mais
+  public static volatile int Cortados = 0;                // bipadas descartadas porque o começo foi para o quiosque
+  public static string UltimoCortado = null;              // o pedaço descartado (vai para o registro)
   static readonly StringBuilder buf = new StringBuilder();
   static uint ultima = 0;
+  static uint ultimaPassada = 0;                          // última tecla de caractere que foi para o quiosque
+  static bool passouAlguma = false;
+  static bool cortada = false;
 
   /** Instala o gancho numa linha própria com laço de mensagens (obrigatório no WH_KEYBOARD_LL). */
   public static string Iniciar() {
@@ -274,14 +279,28 @@ public static class AliberGancho {
    */
   public static bool Decidir(bool fisica, bool quiosqueNaTela, bool focoNoQuiosque, bool atalho, uint vk, char c, bool descendo, uint tempo, out string codigo) {
     codigo = null;
-    if (!fisica || !quiosqueNaTela || focoNoQuiosque || atalho) return false;
+    if (!fisica || !quiosqueNaTela || atalho) return false;
     bool enter = vk == 0x0D;
     if (!enter && c == '\0') return false;
-    if (descendo) {
-      lock (buf) {
-        if (buf.Length > 0 && unchecked(tempo - ultima) > (uint)MaxIntervaloMs) buf.Length = 0;
+    lock (buf) {
+      // Troca de foco NO MEIO de uma bipada (0.3.2: o robô lança com o quiosque funcionando por cima):
+      // 1) a bipada começou segurada aqui e o foco voltou para o quiosque: termina AQUI (senão o quiosque recebia
+      //    só o fim: "016" virava "6" = comanda errada);
+      // 2) o começo foi para o quiosque e o resto veio para cá: o resto é descartado (o quiosque também descarta o
+      //    começo sem Enter) e o cliente bipa de novo.
+      if (focoNoQuiosque) {
+        bool continua = buf.Length > 0 && unchecked(tempo - ultima) <= (uint)MaxIntervaloMs;
+        if (!continua) { if (descendo) { ultimaPassada = tempo; passouAlguma = true; } return false; }
+      }
+      if (descendo) {
+        if (buf.Length > 0 && unchecked(tempo - ultima) > (uint)MaxIntervaloMs) { buf.Length = 0; cortada = false; }
+        if (buf.Length == 0) cortada = passouAlguma && unchecked(tempo - ultimaPassada) <= (uint)MaxIntervaloMs;
         ultima = tempo;
-        if (enter) { string cod = buf.ToString(); buf.Length = 0; if (cod.Length > 0) codigo = cod; }
+        if (enter) {
+          string cod = buf.ToString(); buf.Length = 0;
+          if (cod.Length > 0) { if (cortada) { Cortados++; UltimoCortado = cod; } else codigo = cod; }
+          cortada = false;
+        }
         else if (buf.Length < 64) buf.Append(c);
       }
     }
@@ -301,9 +320,11 @@ public static class AliberGancho {
           long msg = w.ToInt64();
           bool descendo = msg == 0x100 || msg == 0x104;
           string codigo;
+          int cortadosAntes = Cortados;
           if (Decidir(true, naTela, pid == PidQuiosque, atalho, k.vk, k.vk == 0x0D ? '\0' : Caractere(k.vk), descendo, k.time, out codigo)) {
             if (descendo) Seguradas++;
             if (codigo != null) Avisar(codigo);
+            if (Cortados != cortadosAntes) Avisar(UltimoCortado, "cortada");
             return (IntPtr)1;                                                   // segura: não chega no outro programa
           }
         }
@@ -312,9 +333,11 @@ public static class AliberGancho {
     return CallNextHookEx(gancho, n, w, l);
   }
 
-  static void Avisar(string cod) {
-    Codigos++;
-    string s = "{\"evento\":\"codigo\",\"texto\":\"" + cod.Replace("\\", "").Replace("\"", "") + "\"}";
+  static void Avisar(string cod) { Avisar(cod, "codigo"); }
+
+  static void Avisar(string cod, string evento) {
+    if (evento == "codigo") Codigos++;
+    string s = "{\"evento\":\"" + evento + "\",\"texto\":\"" + (cod ?? "").Replace("\\", "").Replace("\"", "") + "\"}";
     // fora do gancho (que precisa responder rápido); Console.Out é sincronizado: não mistura com as respostas
     ThreadPool.QueueUserWorkItem(delegate (object o) { try { Console.Out.WriteLine(s); Console.Out.Flush(); } catch { } });
   }
@@ -609,7 +632,7 @@ while ($true) {
         }
         [AliberGancho]::PidQuiosque = $p
         [AliberGancho]::Quiosque = $q
-        Responder ([ordered]@{ id = $id; ok = ($estado -eq "ok"); gancho = $estado; ligado = ($q -ne [IntPtr]::Zero); pid = $p; seguradas = [AliberGancho]::Seguradas; codigos = [AliberGancho]::Codigos })
+        Responder ([ordered]@{ id = $id; ok = ($estado -eq "ok"); gancho = $estado; ligado = ($q -ne [IntPtr]::Zero); pid = $p; seguradas = [AliberGancho]::Seguradas; codigos = [AliberGancho]::Codigos; cortados = [AliberGancho]::Cortados })
       }
       "teclado" {
         Responder ([ordered]@{ id = $id; ok = $true; quem = [AliberTela]::QuemTemTeclado() })

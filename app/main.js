@@ -31,8 +31,13 @@ let painelAtividade = 0;   // último clique/tecla no painel (o robô não usa a
 const VOLTA_TECNICO_MS = 30 * 60000;
 const tecnico = {
   ligado: false, timer: null,
-  ligar() {
-    this.ligado = true;
+  /**
+   * modo (Servico.modoDurante): "fundo" = o quiosque continua funcionando por cima, só não pega o foco do teclado
+   * (o teclado do robô vai para o PDV+; as bipadas ficam com o gancho) e SEM tela "Aguarde" — o robô clica por
+   * mensagem, então o clique não precisa atravessar; "aguarde" = jeito até a 0.3.1; "esconder" = some.
+   */
+  ligar(modo = "aguarde") {
+    this.ligado = true; this.modo = modo;
     const desde = Date.now();
     if (srv) srv.modoTecnico = { ligado: true, desde, voltaEm: desde + VOLTA_TECNICO_MS };
     if (quiosque && !quiosque.isDestroyed()) {
@@ -155,8 +160,13 @@ const vidro = {
     const h = hwndDe(quiosque);
     if (h) srv?.porCimaJanela(h).catch(() => {});
   },
-  ligar() {
-    this.ligado = true;
+  /**
+   * modo (Servico.modoDurante): "fundo" = o quiosque continua funcionando por cima, só não pega o foco do teclado
+   * (o teclado do robô vai para o PDV+; as bipadas ficam com o gancho) e SEM tela "Aguarde" — o robô clica por
+   * mensagem, então o clique não precisa atravessar; "aguarde" = jeito até a 0.3.1; "esconder" = some.
+   */
+  ligar(modo = "aguarde") {
+    this.ligado = true; this.modo = modo;
     clearInterval(this.topo); this.topo = setInterval(() => this.porCima(), 400);
     // segurança: se o lançamento travar, o vidro não pode ficar ligado para sempre (quiosque sem clique/teclado)
     clearTimeout(this.timer);
@@ -168,14 +178,15 @@ const vidro = {
       painel.setContentProtection(true); painel.setIgnoreMouseEvents(true);
     } else this.painelTinhaFoco = false;
     if (!quiosque || quiosque.isDestroyed() || tecnico.ligado || quiosque.isMinimized() || !quiosque.isVisible()) return;   // técnico: quiosque escondido, nada a fazer
-    if (srv?.cfg?.robo?.quiosqueDurante === "esconder") {
+    if (modo === "esconder") {
       // reserva: o quiosque sai da frente por alguns segundos e o PDV+ aparece (sempre funciona)
       this.escondido = true;
       quiosque.hide();
       return;
     }
-    quiosque.setIgnoreMouseEvents(true);           // cliques atravessam para o PDV+
     quiosque.setFocusable(false);                  // o teclado do robô vai para o PDV+
+    if (modo === "fundo") return;                  // quiosque segue normal para o cliente (sem "Aguarde")
+    quiosque.setIgnoreMouseEvents(true);           // cliques atravessam para o PDV+
     quiosque.webContents.send("vidro", true);
   },
   desligar() {

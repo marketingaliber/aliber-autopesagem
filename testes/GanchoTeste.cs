@@ -81,6 +81,40 @@ public static class GanchoTeste {
     r = Digitar(new string('7', 100), 5, true, true, false, false);
     Conferir("código enorme é cortado em 64", r.codigos.Count == 1 && r.codigos[0].Length == 64);
 
+    // 0.3.2: foco trocando NO MEIO da bipada (robô lançando por baixo do quiosque)
+    // a) começou com o foco no PDV+ (segurado) e o foco voltou para o quiosque no meio: o código inteiro sai aqui
+    cods = new List<string>(); int passaram = 0;
+    string cartao = "016\n";
+    for (int i = 0; i < cartao.Length; i++) {
+      bool en = cartao[i] == '\n'; t += 10;
+      bool foco = i >= 1;                                                        // foco voltou depois do "0"
+      for (int fase = 0; fase < 2; fase++) {
+        bool seg = AliberGancho.Decidir(true, true, foco, false, en ? 0x0Du : (uint)cartao[i], en ? '\0' : cartao[i], fase == 0, t, out cod);
+        if (fase == 0 && !seg) passaram++;
+        if (cod != null) cods.Add(cod);
+      }
+    }
+    Conferir("bipada começou fora e o foco voltou ao quiosque no meio: código inteiro pelo gancho (não '16')", cods.Count == 1 && cods[0] == "016" && passaram == 0);
+    t += 5000;
+    // b) começou no quiosque ("01" foi para ele) e o foco saiu no meio: o resto ("6") é descartado, não vira comanda 6
+    cods = new List<string>(); int antes = AliberGancho.Cortados;
+    for (int i = 0; i < cartao.Length; i++) {
+      bool en = cartao[i] == '\n'; t += 10;
+      bool foco = i < 2;
+      for (int fase = 0; fase < 2; fase++) {
+        AliberGancho.Decidir(true, true, foco, false, en ? 0x0Du : (uint)cartao[i], en ? '\0' : cartao[i], fase == 0, t, out cod);
+        if (cod != null) cods.Add(cod);
+      }
+    }
+    Conferir("bipada começou no quiosque e o foco saiu no meio: o pedaço é descartado (não vira comanda 6)", cods.Count == 0 && AliberGancho.Cortados == antes + 1 && AliberGancho.UltimoCortado == "6");
+    t += 5000;
+    r = Digitar("7894900010015", 12, true, true, false, false);
+    Conferir("depois disso, bipada normal volta a funcionar", r.codigos.Count == 1 && r.codigos[0] == "7894900010015");
+    // pessoa digitando no quiosque e, bem depois, bipada com o foco no PDV+: não é corte
+    Digitar("ab", 12, true, true, true, false);
+    r = Digitar("008", 8, true, true, false, false);
+    Conferir("tecla no quiosque bem antes não corta a bipada seguinte", r.codigos.Count == 1 && r.codigos[0] == "008");
+
     Console.WriteLine(falhas == 0 ? "gancho: tudo certo" : ("gancho: " + falhas + " falha(s)"));
     return falhas == 0 ? 0 : 1;
   }

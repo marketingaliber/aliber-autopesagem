@@ -49,7 +49,7 @@ export class Servico extends EventEmitter {
       registrar: (ev, d) => dados.registrar(ev, d),
     });
     this.executorFixo = executor; this.conferenciaFixa = conferencia;
-    this.robo = new Robo({ fila: this.fila, ...this.montarRobo(), vidro, podeUsarTela: () => this.quiosqueLivre(), motivoOcupado: () => this.motivoOcupado(), registrar: (ev, d) => dados.registrar(ev, d) });
+    this.robo = new Robo({ fila: this.fila, ...this.montarRobo(), vidro, podeUsarTela: () => this.quiosqueLivre(), motivoOcupado: () => this.motivoOcupado(), modoTela: () => this.modoDurante(), registrar: (ev, d) => dados.registrar(ev, d) });
     this.leitor.on("codigo", (c) => this.codigo(c));
   }
 
@@ -59,8 +59,12 @@ export class Servico extends EventEmitter {
       this.ajudante?.parar();
       this.ajudante = new AjudanteTela({ processos: this.cfg.robo.processos || "pdv_mais" });
       // gancho de teclado: bipada segurada fora do quiosque chega aqui; ajudante reabriu = religa o gancho
-      this.ajudante.aoEvento = (j) => { if (j.evento === "codigo" && j.texto) this.bipadaSegurada(j.texto).catch(() => {}); };
-      this.ajudante.aoPronto = () => { this.enviarGancho().catch(() => {}); };
+      this.ajudante.aoEvento = (j) => {
+        if (j.evento === "codigo" && j.texto) this.bipadaSegurada(j.texto).catch(() => {});
+        // bipada cortada pela troca de foco (começo no quiosque, resto no gancho): descartada; o cliente bipa de novo
+        if (j.evento === "cortada") { dados.registrar("bipada-cortada", { texto: j.texto }); this.fluxo.avisar("Bipe de novo", "Não deu para ler o código inteiro."); }
+      };
+      this.ajudante.aoPronto = () => { this.ganchoAtivo = false; this.enviarGancho().catch(() => {}); };
       return { executor: executorTelaPdv({ ajudante: this.ajudante, registrar: (ev, d) => dados.registrar(ev, d), pastaDiag: path.join(this.pasta, "diagnostico") }), conferencia: conferenciaPdv(() => this.cfg.pastaPdv) };
     }
     return { executor: executorSimulado(), conferencia: conferenciaSimulada };
@@ -73,10 +77,32 @@ export class Servico extends EventEmitter {
    */
   quiosqueLivre() { return !this.motivoOcupado(); }
 
+  /**
+   * Como o robô usa a tela no próximo lançamento (0.3.2, pedido do dono: "a tela Aguarde é realmente necessária?"):
+   *  - "fundo" (padrão): o quiosque continua funcionando por cima e o robô lança por baixo, sem esperar o quiosque
+   *    ficar livre. Seguro porque a bipada não chega no PDV+ (leitor serial, ou o gancho de teclado ligado e
+   *    confirmado pelo ajudante) e o robô clica por MENSAGEM (não precisa que o clique atravesse o quiosque).
+   *  - "aguarde": tela "Aguarde um instante", só com o quiosque livre (jeito até a 0.3.1). Reserva automática:
+   *    gancho não confirmado, clique de mouse de verdade ou lançamento em fundo que falhou (próxima tentativa).
+   *  - "esconder": o quiosque some durante o lançamento (opção do Técnico).
+   * "vidro" das versões antigas = "fundo".
+   */
+  modoDurante() {
+    const q = this.cfg.robo.quiosqueDurante;
+    if (q === "esconder") return "esconder";
+    if (q === "aguarde") return "aguarde";
+    if (this.robo?.forcarAguarde) return "aguarde";
+    const protegida = this.cfg.leitor.modo === "serial" || (this.ganchoAtivo === true && ganchoDeveLigar(this.cfg, this.ganchoQuer));
+    if (!protegida) return "aguarde";
+    if (this.robo?.executor?.cliqueReal) return "aguarde";
+    return "fundo";
+  }
+
   /** Por que o robô não pode usar a tela agora (null = pode). Aparece no painel e no relatório. */
   motivoOcupado() {
     if (this.modoTecnico?.ligado) return "modo técnico: quiosque minimizado (Ctrl+Shift+M volta)";
     if (this.painelEmUso?.()) return "atendente usando o painel";
+    if (this.modoDurante() === "fundo") return null;      // o quiosque continua funcionando por cima
     const f = this.fluxo;
     const sit = f.sit || { estado: "vazia" };
     if (!(f.fase === "inicio" || f.fase === "concluido")) return `cliente usando o quiosque (${f.fase})`;
@@ -235,8 +261,10 @@ export class Servico extends EventEmitter {
       const r = await this.ajudante.cmd({ cmd: "gancho", hwnd: this.hwndQuiosque, ligado }, 8000);
       if (ligado && !r.ok && this.ultimoErroGancho !== r.gancho) dados.registrar("gancho-erro", { erro: r.gancho });
       this.ultimoErroGancho = r.ok ? null : r.gancho;
+      // lançamento em segundo plano só com o gancho CONFIRMADO segurando as bipadas (ver modoDurante)
+      this.ganchoAtivo = !!(ligado && r.ok && r.ligado);
       return !!r.ok;
-    } catch { return false; }
+    } catch { this.ganchoAtivo = false; return false; }
   }
 
   /** Bipada que o gancho segurou (ia para o PDV+): entra no quiosque como qualquer outra e fica no registro. */

@@ -16,7 +16,11 @@ não programa: explique em português simples, com passo a passo, e entregue sem
 ## Fluxo (core/fluxo.js) — a comanda SEMPRE fecha o pedido
 - prato > comanda; prato > bebidas > comanda; bebida > comanda (tela inicial aceita bebida).
 - Eventos: colocar prato, retirar prato, bipar comanda, bipar bebida, inatividade (`fluxo.inatividadeS`).
-- Comanda bipada antes de tudo: recusa. Comanda com o prato ainda na balança: guarda e conclui ao retirar.
+- Comanda bipada antes de tudo: recusa (ou mostra a situação do pedido recente dela). Comanda com o prato ainda na
+  balança: conclui NA HORA e o prato fica travado até sair (0.3.0).
+- Mesmo prato TIRADO E POSTO DE VOLTA antes da comanda (peso ± tolerância + 1 g, pedido dele esperando a comanda) =
+  trava de novo, não pesa outra vez ("Este prato já foi pesado / Bipe a comanda") (0.3.2, comanda 16 do dono).
+  Depois da comanda, prato posto de novo é prato novo (regra do dono; o teste com um prato só depende disso).
 - Inatividade sem comanda: prato vira PENDENTE (painel, atendente informa a comanda); bebida solta é descartada.
 - Prato novo com o anterior esperando comanda: bloqueia ("Prato anterior sem comanda / O prato de X kg é seu? Bipe
   a comanda. Não é? Aguarde"), mas só por `fluxo.bloqueioS` (8 s): depois o anterior vira PENDENTE e o novo é pesado
@@ -39,7 +43,7 @@ não programa: explique em português simples, com passo a passo, e entregue sem
   9600 8N1, contínuo "L"); cliente piloto usa placa serial PCIe (vira COM normal).
 - `core/prato.js` estabilidade e trava "até o prato sair" (do src/pesagem.js do Aliber PDV, sem vendas).
 - `core/fila.js` fila em disco (%APPDATA%\Aliber Autopesagem\fila.json, gravação atômica + .anterior).
-  aguardando > lancando > conferido | erro (nadaLancado, repete sozinho até 3x a cada 30 s) | duvida (só atendente).
+  aguardando > lancando > conferido | erro (nadaLancado, repete sozinho até 5x: 30 s, 30 s, 2 min, 5 min) | duvida (só atendente).
   Reabriu com "lancando" = duvida. Pendente = prato sem comanda.
 - `core/robo.js` lê a comanda no banco ANTES (em_fechamento = espera), chama o executor, confere DEPOIS que os
   itens novos certos (código + qtd, kg com 3 casas) apareceram. Falha no meio ou banco não confirmou = dúvida +
@@ -308,6 +312,26 @@ não programa: explique em português simples, com passo a passo, e entregue sem
     da balança) sem parar, aprendeu errado e, quando zerou e calou, virou "cabo solto" reabrindo a COM a cada 10 s.
   - Visto no teste do dono (não é erro): tirar e recolocar o mesmo prato = dois pratos (regra "dois pratos de peso
     igual são dois pratos"); PDV+ deixado na tela de cadastro = robô para e tenta de novo sozinho em 60 s.
+
+- 0.3.2 (15/12, pedido do dono: otimizar o tempo do robô sem comprometer nada; "a tela Aguarde é necessária?"):
+  - Medido no PC do dono: robô ~5 s (bebida) / ~6,5 s (prato), ~60% disso é OCR de conferência; antes dele, 1,5-6 s
+    esperando o quiosque ficar livre; e o próximo cliente parado na tela "Aguarde". Decisão: NÃO cortar
+    conferências nem pausas (é onde o Flutter perde teclas); o cliente é que não espera mais o robô.
+  - LANÇAMENTO EM SEGUNDO PLANO (`robo.quiosqueDurante: "fundo"`, padrão; "vidro" antigo vira "fundo" no
+    `dados.config()`): o quiosque continua funcionando por cima, só fica sem pegar o foco do teclado
+    (`setFocusable(false)`, o teclado do robô vai para o PDV+); SEM `setIgnoreMouseEvents` e sem tela "Aguarde" (o
+    robô clica por MENSAGEM). `Servico.motivoOcupado` não espera o cliente terminar (só modo técnico e painel em
+    uso). `Servico.modoDurante()` decide a cada lançamento: "fundo" só com a bipada protegida (leitor serial, ou
+    gancho CONFIRMADO pelo ajudante: `ganchoAtivo` da resposta do comando `gancho`) e clique por mensagem
+    (`executor.cliqueReal` falso); senão "aguarde" (jeito até a 0.3.1). Lançamento em fundo que falhou sem lançar =
+    a próxima tentativa usa "aguarde" (`Robo.forcarAguarde`). Registro `robo-modo` em cada lançamento. Técnico >
+    "Durante o lançamento": segundo plano (recomendado) / tela Aguarde / esconder.
+  - GANCHO e troca de foco no MEIO da bipada (`AliberGancho.Decidir`): bipada que começou segurada termina no gancho
+    mesmo se o foco voltar ao quiosque (antes o quiosque recebia só o fim: "016" virava comanda 6); começo foi para
+    o quiosque e o resto veio para o gancho = o resto é descartado (`Cortados`, evento `cortada` → registro
+    `bipada-cortada` + aviso "Bipe de novo"; o quiosque descarta o começo sem Enter). Testes no GanchoTeste.cs.
+  - Ainda não visto no PC: conferir no 1º teste que o cliente consegue pesar/bipar durante o lançamento e que
+    nenhuma bipada aparece no PDV+ (registro `bipada-segurada` durante `robo-modo fundo`).
 
 ## Testes
 - `node testes/rodar.js` (fluxo, fila, robô, balança, leitor; banco real com `BANCO_PDV=/caminho/navi_db.db`).

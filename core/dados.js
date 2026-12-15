@@ -16,8 +16,9 @@ export const PADRAO = {
   fluxo: { ...PADRAO_FLUXO },
   // segurarBipadas: com o quiosque na tela e o foco em outro programa (PDV+), a bipada vai para o quiosque (gancho)
   leitor: { modo: "teclado", porta: "COM3", baud: 9600, segurarBipadas: true },
-  // processos: processo do PDV+ (pdv_mais.exe); quiosqueDurante: "vidro" (quiosque fica por cima) ou "esconder"
-  robo: { modo: "simulacao", processos: "pdv_mais", quiosqueDurante: "vidro" },
+  // processos: processo do PDV+ (pdv_mais.exe); quiosqueDurante: "fundo" (0.3.2: quiosque continua funcionando
+  // por cima e o robô lança por baixo; "vidro" das versões antigas = fundo), "aguarde" (tela Aguarde) ou "esconder"
+  robo: { modo: "simulacao", processos: "pdv_mais", quiosqueDurante: "fundo" },
 };
 
 export function iniciar(p) { pasta = p; fs.mkdirSync(pasta, { recursive: true }); }
@@ -35,7 +36,10 @@ function juntar(base, extra) {
 export function config() {
   let salvo = {};
   try { salvo = JSON.parse(fs.readFileSync(arq(), "utf8")); } catch {}
-  return juntar(PADRAO, salvo);
+  const c = juntar(PADRAO, salvo);
+  // até a 0.3.1 o padrão era "vidro" (tela Aguarde); desde a 0.3.2 o vidro trabalha em segundo plano ("fundo")
+  if (c.robo && c.robo.quiosqueDurante === "vidro") c.robo.quiosqueDurante = "fundo";
+  return c;
 }
 
 export function salvarConfig(c) {

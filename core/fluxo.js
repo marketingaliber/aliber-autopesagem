@@ -102,7 +102,21 @@ export class Fluxo {
     if (this.aviso && (agora > this.aviso.ate || (this.aviso.soNaFase && this.aviso.soNaFase !== this.fase))) this.aviso = null;
     if (this.fase === "concluido" && agora > this.concluido.ate) this.zerar(), this.sit = sit;
 
-    const naBalanca = sit.estado === "estabilizando" || sit.estado === "estavel";
+    let naBalanca = sit.estado === "estabilizando" || sit.estado === "estavel";
+    // o MESMO prato voltou para a balança antes da comanda (cliente tirou e pôs de novo — comanda 16 do teste do
+    // dono, 15/12: virava 2º prato e a comanda pagava os dois). Peso igual (± tolerância + 1 g) com o pedido dele
+    // ainda esperando a comanda = trava de novo, sem pesar outra vez. DEPOIS da comanda, prato posto de novo é prato
+    // novo (regra do dono: "dois pratos de peso igual são dois pratos"; o teste com o mesmo prato continua valendo).
+    if (sit.estado === "estavel" && this.fase === "comanda" && this.pedido.prato && sit.liquidoKg != null
+      && Math.abs(sit.liquidoKg - this.pedido.prato.liquidoKg) <= ((this.prato.cfg?.toleranciaGramas ?? 5) + 1) / 1000) {
+      this.prato.restaurarTrava(Date.now(), sit.brutoKg ?? sit.liquidoKg);
+      this.registrar("prato-voltou", { kg: sit.liquidoKg, pedido: this.pedido.prato.liquidoKg });
+      this.bloqueadoDesde = 0;
+      this.tocar();
+      this.avisar("Este prato já foi pesado", "Bipe a comanda para registrar.", "aviso");
+      this.sit = this.prato.situacao();
+      return this.estado();
+    }
     // prato novo enquanto o pedido anterior (com prato) ainda espera a comanda: não pesa até resolver (regra do
     // dono). Mas pode ser OUTRO cliente (o anterior saiu sem bipar): o anterior vira pendente em `bloqueioS` s
     // (não nos 20 s de sempre) e o prato novo é pesado — ninguém paga o prato de outro por engano
