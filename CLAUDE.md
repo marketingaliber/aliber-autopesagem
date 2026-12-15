@@ -296,6 +296,19 @@ não programa: explique em português simples, com passo a passo, e entregue sem
   - Não vista na tela ainda: a releitura em 3x, o título sem número e o total na tela vêm de fotos; conferir a trilha
     (`campo-3x`, `enter-sem-ver`, `total-inicial`) no primeiro teste no PC.
 
+- 0.3.1 (15/12, relatório do PC do DONO — desktop com dois PDV+: C:\PDV+ é o usado; C:\Aliber Sistema é outro,
+  antigo — pasta do PDV+ no Técnico tem que ser C:\PDV+; self de teste "TESTE" código 60, R$ 59,90/kg):
+  - Busca pelo NOME que acha mais de um produto ("TESTE" e "TESTE 2") = aviso "Mais de um produto encontrado.
+    Selecione qual deseja inserir." (antes: "O teclado de peso do TESTE não abriu"). Agora fecha o aviso e clica no
+    cartão da grade com o nome EXATO (`cartaoDoProduto`: palavras próximas na mesma linha, abaixo do "Todos", à
+    esquerda de "Itens vendidos"); sem cartão único = para sem lançar com mensagem para deixar o nome único.
+  - Tela da comanda ainda ENTRANDO logo depois do Enter (leitura com "[Ide" e o título 33 px fora do lugar): lupa e
+    "Todos" clicados no lugar errado. `telaParada`: relê até o título parar e sem sobra da lista (máx. ~1,5 s).
+  - Balança: "manda vazio" só aprende com ZERO de verdade (< 0,0005). A Prix 3 do dono mandou 0,002 (resto no prato
+    da balança) sem parar, aprendeu errado e, quando zerou e calou, virou "cabo solto" reabrindo a COM a cada 10 s.
+  - Visto no teste do dono (não é erro): tirar e recolocar o mesmo prato = dois pratos (regra "dois pratos de peso
+    igual são dois pratos"); PDV+ deixado na tela de cadastro = robô para e tenta de novo sozinho em 60 s.
+
 ## Testes
 - `node testes/rodar.js` (fluxo, fila, robô, balança, leitor; banco real com `BANCO_PDV=/caminho/navi_db.db`).
 - `node testes/backtest.js` (padrão 1500 quiosque + 300 robô + 100 ponta a ponta, ~70 s; `--rapido`;

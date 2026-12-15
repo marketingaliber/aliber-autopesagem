@@ -160,6 +160,8 @@ export function reconhecer(tela) {
   const tem = (t, o) => acharTexto(tela, t, o);
   if (tem("Comanda não encontrada")) return { tela: "aviso", aviso: "comanda-nao-encontrada" };
   if (tem("Nenhum produto encontrado")) return { tela: "aviso", aviso: "produto-nao-encontrado" };
+  // busca pelo NOME que acha mais de um produto ("TESTE" e "TESTE 2", PC do dono 15/12): o PDV+ pede para escolher
+  if (tem("Mais de um produto")) return { tela: "aviso", aviso: "varios-produtos" };
   if (tem("Balança etiquetadora")) return { tela: "aviso", aviso: "etiquetadora" };
   if (tem("Descartar e sair")) return { tela: "descartar" };
   if ((tem("Quantidade") || tem("CANCELAR")) && tem("CONFIRMAR")) return { tela: "quantidade" };
@@ -241,6 +243,39 @@ export function totalDaTela(tela) {
     x = p.x; valor = Number(m[1].replace(/[.,]/g, "") + "." + m[2]);
   }
   return valor;
+}
+
+/**
+ * Cartão de produto na grade da comanda com o nome EXATO (depois do aviso "Mais de um produto encontrado"). Os
+ * cartões vêm no OCR como palavras; junta as palavras da mesma linha que estão perto (cartões vizinhos ficam longe)
+ * e compara o nome inteiro. Só abaixo da linha das categorias ("Todos") e à esquerda do painel "Itens vendidos".
+ */
+export function cartaoDoProduto(tela, nome) {
+  const e = (tela.janela && tela.janela.escala) || 1;
+  const todos = acharTexto(tela, "Todos");
+  const painel = acharTexto(tela, "Itens vendidos");
+  const alvo = norm(nome).replace(/[^A-Z0-9]/g, "");
+  if (!todos || !alvo) return null;
+  const achados = [];
+  for (const l of tela.linhas || []) {
+    const ps = [...(l.p || [])].sort((a, b) => a.x - b.x);
+    let grupo = [];
+    const fechar = () => {
+      if (!grupo.length) return;
+      const txt = norm(grupo.map((p) => p.t).join(" ")).replace(/[^A-Z0-9]/g, "");
+      const x0 = grupo[0].x, x1 = grupo[grupo.length - 1].x + (grupo[grupo.length - 1].w || 0);
+      const cy = grupo[0].y + grupo[0].h / 2;
+      if (txt === alvo && cy > todos.cy + 20 * e && (!painel || x1 < painel.x - 5 * e)) achados.push({ cx: Math.round((x0 + x1) / 2), cy: Math.round(cy) });
+      grupo = [];
+    };
+    for (const p of ps) {
+      const ult = grupo[grupo.length - 1];
+      if (ult && p.x - (ult.x + (ult.w || 0)) > 30 * e) fechar();
+      grupo.push(p);
+    }
+    fechar();
+  }
+  return achados.length === 1 ? achados[0] : null;
 }
 
 /** Termo para a busca do PDV+: código de barras quando existir (e não for "etiqueta de balança"), senão o nome. */
@@ -457,6 +492,28 @@ export function executorTelaPdv({ ajudante = new AjudanteTela(), registrar = () 
   }
 
   /**
+   * A comanda acabou de abrir e a tela ainda pode estar ENTRANDO (animação do PDV+): no PC do dono (15/12 14:14) a
+   * leitura pegou a tela no meio ("Comanda 7 | 7 | [Ide..."), o título estava 33 px fora do lugar e o robô clicou
+   * na lupa e no "Todos" errados (a busca não abriu). Lê de novo até o título parar no mesmo lugar (máx. ~1,5 s).
+   */
+  async function telaParada(t) {
+    const e = t.janela.escala || 1;
+    for (let k = 0; k < 8; k++) {
+      await pausa(150);
+      const n = await ler();
+      if (n.tela.tela !== "comanda") return t;
+      const a = t.tela.titulo, b = n.tela.titulo;
+      // sobra da lista ainda na tela ("[Ide", "[Identificador] + [Enter]") = ainda entrando
+      const sobra = (n.linhas || []).some((l) => /^\[?IDE|IDENTIFICADOR|\[ENTER/.test(norm(l.t)));
+      const parado = a && b && Math.abs(a.x - b.x) <= 3 * e && Math.abs(a.cy - b.cy) <= 3 * e && !sobra && !acharTexto(n, "Carregando");
+      t = { ...n, tela: { ...n.tela, numero: n.tela.numero ?? t.tela.numero, semNumero: n.tela.numero ? false : t.tela.semNumero } };
+      if (parado) return t;
+      anotar("tela-entrando", { titulo: b ? `${b.x},${b.cy}` : null });
+    }
+    return t;
+  }
+
+  /**
    * Abre a comanda na tela Comandas: clica no campo Identificador, apaga, digita o número, CONFERE no campo e dá
    * Enter. A prova final é o TÍTULO "Comanda N" depois do Enter: comanda errada = sai sem salvar e tenta de novo.
    * Galpão 10/12 (PDV+ 20.6.0): o "1" SOZINHO (traço fino + cursor) não sai no OCR do campo ("Identificador |
@@ -530,6 +587,7 @@ export function executorTelaPdv({ ajudante = new AjudanteTela(), registrar = () 
       }
       if (t.tela.tela === "comanda" && (t.tela.numero === numero || (t.tela.semNumero && numero === 1))) {
         comandaAberta = numero;
+        t = await telaParada(t);
         if (modo !== modoClique) { anotar("modo-clique", { de: modoClique, para: modo }); modoClique = modo; }
         if (jeitoTecla !== modoTecla) { anotar("modo-tecla", { de: modoTecla, para: jeitoTecla }); modoTecla = jeitoTecla; }
         return t;
@@ -661,9 +719,24 @@ export function executorTelaPdv({ ajudante = new AjudanteTela(), registrar = () 
       }
     }
     if (!digitou) await falharAntesDeSalvar(`A busca de produto do PDV+ não abriu (procurando "${passo.termo}").`);
+    // "Mais de um produto encontrado. Selecione qual deseja inserir." (nome que é começo de outro: "TESTE" e
+    // "TESTE 2"): fecha o aviso e clica no cartão com o nome EXATO. Nada entrou com o aviso; sem cartão único,
+    // para sem lançar.
+    let escolheu = false;
+    const escolherCartao = async (tAviso) => {
+      escolheu = true;
+      await fecharAviso(tAviso);
+      const tg = await ler();
+      const c = naComanda(tg, numero) ? cartaoDoProduto(tg, passo.nome) : null;
+      anotar("varios-produtos", { nome: passo.nome, cartao: c });
+      if (!c) await falharAntesDeSalvar(`O PDV+ achou mais de um produto com "${passo.termo}" e não achei o cartão "${passo.nome}". Deixe o nome do produto único no cadastro.`);
+      await clicar(c.cx, c.cy);
+      await pausa(300);
+    };
     await digitar("enter");
     if (passo.kg != null) {
       t = await esperarTela((x) => x.tela.tela === "quantidade" || x.tela.tela === "aviso", 3500, 120);
+      if (t && t.tela.aviso === "varios-produtos" && !escolheu) { await escolherCartao(t); t = await esperarTela((x) => x.tela.tela === "quantidade" || x.tela.tela === "aviso", 3500, 120); }
       if (t && t.tela.tela === "aviso") return avisoDaBusca(t);
       if (!t) await falharAntesDeSalvar(`O teclado de peso do ${passo.nome} não abriu.`);
       // PDV+ 20.5.2: o diálogo de quantidade tem teclado NA TELA (1-9, 00, 0, ⌫, CANCELAR, CONFIRMAR) e ignora
@@ -705,6 +778,7 @@ export function executorTelaPdv({ ajudante = new AjudanteTela(), registrar = () 
     } else {
       await pausa(300);
       t = await ler();
+      if (t.tela.aviso === "varios-produtos" && !escolheu) { await escolherCartao(t); t = await ler(); }
       // NÃO dar Enter de novo se o termo continuar na busca: no PDV+ 20.6.0 a busca às vezes fica aberta com o
       // código mesmo depois de o produto entrar (trilha de 10/12 13:47, comanda 4) — o 2º Enter lançaria 2 vezes.
       if (t.tela.tela === "aviso") return avisoDaBusca(t);
@@ -719,7 +793,7 @@ export function executorTelaPdv({ ajudante = new AjudanteTela(), registrar = () 
         let r = await esperarTotal(t, conta.total);
         // total parado e o termo ainda na busca = o Enter se perdeu (o produto NÃO entrou): Enter de novo, uma vez.
         // Só com o total como prova: sem ele, um 2º Enter lançaria 2 vezes (a busca às vezes fica aberta, ver acima)
-        if (r.total != null && r.total < conta.total + 0.005 && naComanda(r.t, numero) && apareceu(r.t)) {
+        if (!escolheu && r.total != null && r.total < conta.total + 0.005 && naComanda(r.t, numero) && apareceu(r.t)) {
           anotar("enter-de-novo", { termo: passo.termo, total: r.total });
           await teclas("enter");
           await pausa(300);

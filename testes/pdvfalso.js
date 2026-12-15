@@ -69,6 +69,8 @@ export class PdvFalso {
         else L.push(linha(this.busca.texto || "Busque um produto", this.buscaColada ? 58 : 66, 108));
       }
       L.push(linha("Todos Adicionais Bebidas Geral", 70, 162));
+      // grade de produtos filtrada pela busca (como no PDV+): cartão = nome + preço
+      for (const [i, c] of this.cartoes().entries()) { L.push(linha(c.nome, c.x, 260)); L.push(linha(`R$ ${(c.preco || 0).toFixed(2).replace(".", ",")} ${c.kg ? "KG" : "UN"}`, c.x, 282)); }
       if (this.itens.length) L.push(linha("Itens vendidos", 746, 72));
       // painel da direita (foto de 09/12): Subtotal / Total com o valor (itens salvos + novos)
       if (!this.semTotal) {
@@ -84,7 +86,29 @@ export class PdvFalso {
     }
     if (this.tela === "descartar") { L.push(linha("Descartar operação e sair do caixa?", 38, 640)); L.push(linha("Cancelar", 300, 686)); L.push(linha("Descartar e sair", 888, 686)); }
     if (this.tela === "aviso") { L.push(linha("Ops!", 534, 330)); L.push(linha(this.textoAviso, 534, 376)); L.push(linha("OK", 745, 428)); }
+    // entrando = N leituras logo depois de abrir a comanda com a tela ainda deslizando (PC do dono 15/12 14:14:
+    // título 33 px para a direita e 18 px para baixo, sobra do campo Identificador)
+    if (naComanda && this.tela === "comanda" && this.entrandoRestante > 0) {
+      const k = this.entrandoRestante / (this.entrando || 1);   // desliza até parar: 33 px, 16 px...
+      this.entrandoRestante--;
+      for (const l of L) for (const w of l.p) { w.x += Math.round(33 * k); w.y += Math.round(18 * k); }
+      L.push(linha("[Ide", 120, 130));
+    }
     return L;
+  }
+
+  /** Cartões da grade: produtos cujo nome contém o texto da busca (só com a busca aberta e com texto). */
+  cartoes() {
+    if (!this.busca.aberta || !this.busca.texto || /^\d+$/.test(this.busca.texto.trim())) return [];
+    const t = this.busca.texto.trim().toUpperCase();
+    return this.produtos.filter((p) => (this.categoria === "Todos" || p.categoria === this.categoria) && p.nome.toUpperCase().includes(t)).slice(0, 4)
+      .map((p, i) => ({ ...p, x: 40 + 200 * i }));
+  }
+
+  escolher(p) {
+    if (p.kg) { this.produtoQtd = p; this.digitos = "1000"; this.tela = "quantidade"; return; }
+    this.itens.push({ nome: p.nome, qtd: 1 });
+    if (!this.buscaFicaAberta) { this.busca = { aberta: false, texto: "" }; this.foco = null; }
   }
 
   precoDe(nome) { const p = this.produtos.find((x) => x.nome === nome); return p && Number(p.preco) > 0 ? Number(p.preco) : 0; }
@@ -93,7 +117,12 @@ export class PdvFalso {
     const t = termo.trim();
     if (/^2\d{12}$/.test(t)) return "etiquetadora";
     const lista = this.produtos.filter((p) => this.categoria === "Todos" || p.categoria === this.categoria);
-    return lista.find((p) => p.barras === t) || lista.find((p) => p.nome.toUpperCase().includes(t.toUpperCase())) || null;
+    const porBarras = lista.find((p) => p.barras === t);
+    if (porBarras) return porBarras;
+    const porNome = lista.filter((p) => p.nome.toUpperCase().includes(t.toUpperCase()));
+    // PDV+ (PC do dono 15/12): "TESTE" acha "TESTE" e "TESTE 2" = pede para escolher na grade
+    if (porNome.length > 1) return "varios";
+    return porNome[0] || null;
   }
 
   tecla(k) {
@@ -119,13 +148,14 @@ export class PdvFalso {
       const n = /^\d+$/.test(this.campo) && !(this.semZeros && /^0/.test(this.campo)) ? Number(this.campo) : NaN;
       if (!this.comandas.has(n)) return this.aviso("Comanda não encontrada.");
       this.tela = "comanda"; this.numero = n; this.itens = []; this.busca = { aberta: false, texto: "" }; this.campo = "";
-      this.carregandoRestante = this.carregando || 0; return;
+      this.carregandoRestante = this.carregando || 0; this.entrandoRestante = this.entrando || 0; return;
     }
     if (this.tela === "comanda") {
       if (k === "ctrl+s") { (this.salvos[this.numero] ||= []).push(...this.itens); this.itens = []; this.tela = "lista"; this.foco = null; return; }
       if (k === "enter" && this.busca.aberta && this.foco === "busca") {
         const p = this.achar(this.busca.texto);
         if (p === "etiquetadora") return this.aviso("Balança etiquetadora não habilitada nas configurações.");
+        if (p === "varios") return this.aviso("Mais de um produto encontrado. Selecione qual deseja inserir.");
         if (!p) return this.aviso("Nenhum produto encontrado.");
         if (p.kg) { this.produtoQtd = p; this.digitos = "1000"; this.tela = "quantidade"; return; }
         this.itens.push({ nome: p.nome, qtd: 1 });
@@ -170,6 +200,7 @@ export class PdvFalso {
       if (perto(x, y, 45, 115)) { if (this.busca.aberta) { this.busca = { aberta: false, texto: "" }; this.foco = null; } else { this.busca.aberta = true; this.foco = "busca"; } return; }
       if (this.busca.aberta && y > 100 && y < 130 && x > 60 && x < 700) { this.foco = "busca"; return; }
       if (perto(x, y, 92, 170, 25)) { this.categoria = "Todos"; return; }
+      for (const c of this.cartoes()) if (x >= c.x - 10 && x <= c.x + c.nome.length * 9 + 10 && y > 245 && y < 300) { this.log.push("cartao " + c.nome); this.escolher(c); return; }
       if (y > 660 && y < 692 && x > 790 && x < 960) { this.log.push("botao salvar"); (this.salvos[this.numero] ||= []).push(...this.itens); this.itens = []; this.tela = "lista"; this.foco = null; return; }   // botão "CTRL+S - Salvar"
     }
   }

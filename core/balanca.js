@@ -250,7 +250,10 @@ class Balanca extends EventEmitter {
     const cap = Number(this.cfg && this.cfg.capacidadeKg) || 30;
     if (l.estado === "ok" && !(Number.isFinite(l.kg) && l.kg >= 0 && l.kg <= cap)) l = { estado: "fora-da-faixa", kg: null };
     if (this.cfg && this.cfg.origem === "serial" && !["erro", "detectando", "desligada"].includes(l.estado)) {
-      const vazio = (l.estado === "ok" && l.kg < 0.010) || l.estado === "vazia";
+      // só ZERO de verdade ensina "manda vazio". A Prix 3 do PC do dono (15/12 14:20) mandou 0,002 sem parar (resto
+      // no prato da balança) e o programa aprendeu "transmite vazia"; quando ela zerou e calou (como sempre faz),
+      // virou "balança desligada / cabo solto" e reabria a porta a cada 10 s (Chame um atendente)
+      const vazio = (l.estado === "ok" && l.kg < 0.0005) || l.estado === "vazia";
       // voltou a transmitir depois de um silêncio com a MESMA leitura de antes: não estava desligada, só
       // quieta (balança que só transmite quando o peso muda) → desaprende o "manda vazio"
       if (this.mandaVazio && this.ultimaChegada && agora - this.ultimaChegada > this.limiteSilencioMs()) {

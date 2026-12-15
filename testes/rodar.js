@@ -10,7 +10,7 @@ import { Fila } from "../core/fila.js";
 import { Robo, ErroRobo, confere, esperado, conferenciaPdv } from "../core/robo.js";
 import { MontadorTeclado, separarCodigos } from "../core/leitor.js";
 import { lerCatalogo, itensDaComanda, tipoImagem } from "../core/pdv.js";
-import { executorTelaPdv, reconhecer, termoBusca, passosDoPedido, botoesQuantidade, normalizarOcr, numeroNoCampo, textoDoCampo, totalDaTela, termoInteiro, AjudanteTela } from "../core/telapdv.js";
+import { executorTelaPdv, reconhecer, termoBusca, passosDoPedido, botoesQuantidade, normalizarOcr, numeroNoCampo, textoDoCampo, totalDaTela, termoInteiro, cartaoDoProduto, AjudanteTela } from "../core/telapdv.js";
 import { PdvFalso } from "./pdvfalso.js";
 import { gerarRelatorio } from "../core/relatorio.js";
 import { Servico, ganchoDeveLigar } from "../core/servico.js";
@@ -457,6 +457,17 @@ teste("Balança que transmite sem parar com o prato vazio: silêncio = cabo solt
   assert.equal(b.mandaVazio, false);
 });
 
+teste("Prix 3 do PC do dono (15/12): resto de 0,002 kg mandado sem parar NÃO ensina 'transmite vazia'", () => {
+  // aprendia com 0,002; quando a balança zerou e calou (normal na Prix 3), virava "cabo solto" e reabria a porta
+  // a cada 10 s com o quiosque pedindo atendente
+  const { b, fluxo } = montar();
+  b.cfg.origem = "serial";
+  pesar(b, fluxo, 0.002, 15000);
+  assert.equal(b.mandaVazio, false);
+  const e = silencio(fluxo, 12000);
+  assert.notEqual(e.cor, "erro"); assert.notEqual(b.status().estado, "sem-resposta");
+});
+
 teste("Detectar velocidade: porta que o programa já lê com sucesso = responde na hora; senão libera a porta, testa e reabre", async () => {
   const chamadas = [];
   const b = { proc: {}, diag: { reconhecidas: 12 }, ultima: { estado: "ok", kg: 0.458 },
@@ -882,6 +893,29 @@ teste("Robô PDV+: o TOTAL da comanda confere cada item (Enter perdido = Enter d
   assert.equal(totalDaTela(tela(w("Total", 914, 726), w("R$", 1490, 726), w("1.234,56", 1515, 726))), 1234.56);
   assert.equal(totalDaTela(tela(w("Total", 914, 726), w("0.00", 1540, 727))), 0);
   assert.equal(totalDaTela(tela(w("Subtotal", 914, 663), w("9,00", 1540, 663))), null);
+});
+
+teste("Robô PDV+ (PC do dono 15/12): 'Mais de um produto encontrado' (TESTE e TESTE 2) = escolhe o cartão com o nome exato", async () => {
+  const P = [{ nome: "TESTE", barras: "99", kg: true, categoria: "Salgadinhos", preco: 59.9 }, { nome: "TESTE 2", barras: "7896569405737", categoria: "Bebidas", preco: 9.99 }];
+  const ped = { comanda: 7, prato: { codigo: "60", nome: "TESTE", liquidoKg: 0.436, valor: 26.12 }, bebidas: [{ codigo: "61", nome: "TESTE 2", lido: "7896569405737", preco: 9.99, qtd: 1 }] };
+  for (const [nome, aj] of [["só o aviso", () => {}], ["tela ainda entrando (14:14)", (p) => { p.entrando = 2; }], ["com as manias do Galpão", (p) => { p.entrando = 3; galpao(p); p.buscaFicaAberta = true; }]]) {
+    const pdv = new PdvFalso({ produtos: P, comandas: [7] }); aj(pdv);
+    const ex = executorTelaPdv({ ajudante: pdv.ajudante(), fator: 0.01 });
+    await comTempoReal(() => ex.lancar(ped));
+    assert.deepEqual(pdv.salvos[7], [{ nome: "TESTE", qtd: 0.436 }, { nome: "TESTE 2", qtd: 1 }], nome);
+    assert.ok(pdv.log.includes("cartao TESTE"), nome);
+  }
+  // sem cartão com o nome exato (dois "TESTE"): para sem lançar
+  const pdv = new PdvFalso({ produtos: [...P, { nome: "TESTE", barras: "98", kg: true, categoria: "Geral", preco: 1 }], comandas: [7] });
+  const ex = executorTelaPdv({ ajudante: pdv.ajudante(), fator: 0.01 });
+  const e = await comTempoReal(() => ex.lancar(ped).then(() => null, (x) => x));
+  assert.ok(e instanceof ErroRobo && e.nadaLancado); assert.match(e.message, /mais de um produto/); assert.deepEqual(pdv.salvos, {});
+  // cartão: nome inteiro (não pega "TESTE 2" para "TESTE"), abaixo das categorias e fora do painel de itens
+  const w = (t, x, y) => ({ t, x, y, w: t.length * 9, h: 16 });
+  const tela = { janela: { escala: 1 }, linhas: [{ t: "X TESTE", p: [w("X", 20, 68), w("TESTE", 48, 68)] }, { t: "Todos", p: [w("Todos", 52, 122)] },
+    { t: "TESTE TESTE 2", p: [w("TESTE", 88, 259), w("TESTE", 266, 259), w("2", 318, 259)] }, { t: "Itens vendidos", p: [w("Itens", 785, 29), w("vendidos", 835, 29)] }, { t: "TESTE 2", p: [w("TESTE", 785, 59), w("2", 837, 59)] }] };
+  assert.deepEqual(cartaoDoProduto(tela, "TESTE"), { cx: 111, cy: 267 });
+  assert.deepEqual(cartaoDoProduto(tela, "TESTE 2"), { cx: 297, cy: 267 });
 });
 
 teste("Robô PDV+ (Galpão 09/12 15h): 'Carregando atendimento' (1 linha) depois do Enter não quebra o robô", async () => {

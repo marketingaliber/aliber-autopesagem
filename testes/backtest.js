@@ -293,6 +293,7 @@ function pdvComManias(S, semente, comandas, { leve = false } = {}) {
   liga("xNaBusca", 0.5, () => { pdv.xNaBusca = true; });
   liga("buscaSomeNaLeitura", 0.25, () => { pdv.buscaSomeNaLeitura = S.int(1, 2); });
   liga("buscaFicaAberta", 0.3, () => { pdv.buscaFicaAberta = true; });
+  liga("entrando", 0.3, () => { pdv.entrando = S.int(1, 3); });
   liga("carregando", 0.5, () => { pdv.carregando = S.int(1, 3); });
   liga("desembrulha", 0.2, () => { pdv.desembrulha = true; });
   liga("categoriaErrada", 0.2, () => { pdv.categoria = "Refrigerantes"; });
