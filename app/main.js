@@ -105,7 +105,9 @@ const atualizacao = {
   },
 };
 
-const webPrefs = { preload: path.join(here, "preload.cjs"), contextIsolation: true, nodeIntegration: false, sandbox: true };
+// autoplayPolicy: a VOZ do quiosque (speechSynthesis) fala sem o cliente ter clicado na tela — a bipada que vem pelo
+// gancho de teclado não conta como "gesto" para o Chromium, que bloquearia a fala (erro "not-allowed")
+const webPrefs = { preload: path.join(here, "preload.cjs"), contextIsolation: true, nodeIntegration: false, sandbox: true, autoplayPolicy: "no-user-gesture-required" };
 
 function abrirQuiosque() {
   if (quiosque && !quiosque.isDestroyed()) {
@@ -264,14 +266,17 @@ app.whenReady().then(() => {
   srv = new Servico({ pasta: process.env.ALIBER_DADOS || path.join(app.getPath("appData"), "Aliber Autopesagem"), vidro });
 
   // estado do quiosque: manda no máximo 5 vezes por segundo
-  let ultimoEnvio = 0, pendente = null;
+  let ultimoEnvio = 0, pendente = null, atrasado = null;
+  const enviar = () => { atrasado = null; ultimoEnvio = Date.now(); quiosque?.webContents.send("estado", { ...pendente, mostrarValor: srv.cfg.mostrarValor }); };
   srv.on("estado", (e) => {
     pendente = e;
-    const agora = Date.now();
-    if (agora - ultimoEnvio < 200) return;
-    ultimoEnvio = agora;
-    quiosque?.webContents.send("estado", { ...pendente, mostrarValor: srv.cfg.mostrarValor });
+    const falta = 200 - (Date.now() - ultimoEnvio);
+    // o último estado sempre chega (antes podia esperar até a próxima consulta de 1 s): a fala sai na hora
+    if (falta > 0) { if (!atrasado) atrasado = setTimeout(enviar, falta); return; }
+    enviar();
   });
+  // a tela do quiosque conta qual voz achou (ou que não achou voz em português): vai para o registro
+  canal("voz:info", (info) => { if (JSON.stringify(info) !== srv.vozInfo) { srv.vozInfo = JSON.stringify(info); srv.registrarEvento?.("voz", info); } return true; });
 
   canal("app:info", () => ({ versao: app.getVersion(), instalado: app.isPackaged, plataforma: process.platform }));
   canal("quiosque:estado", () => ({ ...srv.estadoQuiosque(), mostrarValor: srv.cfg.mostrarValor }));

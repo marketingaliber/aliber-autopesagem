@@ -156,13 +156,16 @@ export class Servico extends EventEmitter {
 
   tick() {
     const e = this.comFotos(this.fluxo.tick());
-    e.robo = this.resumoRobo();
+    e.robo = this.resumoRobo(); e.voz = this.cfg.voz;
     this.emit("estado", e);
     return e;
   }
 
   /** O que o quiosque mostra agora (pedido pelo próprio quiosque a cada 1 s). */
-  estadoQuiosque() { return { ...this.comFotos(this.fluxo.estado()), robo: this.resumoRobo() }; }
+  /** Evento vindo das telas (ex.: qual voz o quiosque achou) para o registro. */
+  registrarEvento(ev, d) { dados.registrar(ev, d); }
+
+  estadoQuiosque() { return { ...this.comFotos(this.fluxo.estado()), robo: this.resumoRobo(), voz: this.cfg.voz }; }
 
   /**
    * Fotos do cadastro do PDV+ para o quiosque: endereço do arquivo guardado em <dados>/fotos (lerCatalogo).
@@ -220,7 +223,7 @@ export class Servico extends EventEmitter {
     const ehProdutoNovo = this.cat && c?.tipo === "produto" && !this.cat.produtos.has(t);
     if (ehProdutoNovo && Date.now() - this.cat.lidoEm > 10000) await this.atualizarCatalogo();
     const e = this.comFotos(this.fluxo.codigo(t));
-    e.robo = this.resumoRobo();
+    e.robo = this.resumoRobo(); e.voz = this.cfg.voz;
     this.emit("estado", e);
     return e;
   }

@@ -564,6 +564,67 @@ teste("Comanda 16 do teste do dono (15/12): tirou e PÔS DE VOLTA o mesmo prato 
   e = pesar(m.b, m.fluxo, 0.7, 3500); assert.match(e.frase, /prato anterior/i);
 });
 
+/* ---------------- voz (0.3.3) ---------------- */
+function ouvir(fluxo) {
+  // guarda cada fala nova (o quiosque fala quando fala.seq muda)
+  const ouvido = []; let seq = 0;
+  const pegar = () => { const f = fluxo.estado().fala; if (f && f.seq !== seq) { seq = f.seq; ouvido.push(f.texto); } };
+  const orig = fluxo.tick.bind(fluxo), origCod = fluxo.codigo.bind(fluxo);
+  fluxo.tick = () => { const e = orig(); pegar(); return e; };
+  fluxo.codigo = (t) => { const e = origCod(t); pegar(); return e; };
+  return ouvido;
+}
+
+teste("Voz: prato, bebidas e comanda falam nos momentos certos (e não enquanto pesa)", () => {
+  const { b, fluxo } = montar();
+  const ouvido = ouvir(fluxo);
+  b.atualizar({ estado: "ok", kg: 0.45 }); fluxo.tick(); andar(300); fluxo.tick();
+  assert.deepEqual(ouvido, [], "pesando = calado");
+  pesar(b, fluxo, 0.45, 3500);
+  assert.deepEqual(ouvido, ["Peso registrado. Retire o prato e bipe sua comanda."]);
+  pesar(b, fluxo, null, 300);
+  andar(1000); fluxo.codigo("7894900011517"); andar(1500); fluxo.codigo("7894900011517");
+  assert.deepEqual(ouvido.slice(1), ["Bebida adicionada.", "Bebida adicionada."], "cada bebida fala (mesma frase de novo)");
+  andar(1000); fluxo.codigo("016");
+  assert.equal(ouvido.at(-1), "Comanda 16 registrada. Obrigado!");
+  const n = ouvido.length;
+  for (let i = 0; i < 20; i++) { andar(300); fluxo.tick(); }
+  assert.equal(ouvido.length, n, "tela de concluído não repete");
+});
+
+teste("Voz: avisos sem códigos/parênteses, aviso de bipada repete, aviso da balança fala 1 vez", () => {
+  const { b, fluxo, cat } = montar();
+  const ouvido = ouvir(fluxo);
+  fluxo.codigo("1234567890123");               // EAN com verificador errado
+  assert.equal(ouvido.at(-1), "Código não aceito. Bipe o código de barras da embalagem.");
+  andar(1500); fluxo.codigo("1234567890124");
+  assert.equal(ouvido.length, 2, "bipou errado de novo = ouve de novo");
+  andar(1500); fluxo.codigo("7891000100103");  // EAN válido mas não cadastrado
+  assert.equal(ouvido.at(-1), "Produto não encontrado. Chame um atendente.");
+  andar(1500); fluxo.codigo("5");
+  assert.equal(ouvido.at(-1), "Primeiro pese o prato, ou bipe a bebida. A comanda vem por último.");
+  andar(1500); fluxo.codigo("7891991000833"); andar(1500); fluxo.codigo("500");
+  assert.match(ouvido.at(-1), /^Comanda 500 não encontrada\. Confira o cartão ou chame um atendente\.$/);
+  // self sem preço: o aviso volta a cada leitura da balança, mas fala 1 vez
+  cat.kg = { codigo: "500", nome: "SELF", preco: 0 };
+  const antes = ouvido.length;
+  pesar(b, fluxo, 0.3, 6000);
+  assert.equal(ouvido.length, antes + 1); assert.match(ouvido.at(-1), /^Chame um atendente\. O produto do self-service não está configurado\.$/);
+});
+
+teste("Voz: prato posto de volta fala 'já foi pesado' (sem a frase do prato anterior antes)", () => {
+  const { b, fluxo } = montar();
+  const ouvido = ouvir(fluxo);
+  pesar(b, fluxo, 0.434, 3500); pesar(b, fluxo, null, 300);
+  pesar(b, fluxo, 0.434, 3500);
+  assert.deepEqual(ouvido, ["Peso registrado. Retire o prato e bipe sua comanda.", "Este prato já foi pesado. Bipe a comanda para registrar."]);
+  // prato DIFERENTE: avisa do prato anterior 1 vez
+  const m = montar(); const o2 = ouvir(m.fluxo);
+  pesar(m.b, m.fluxo, 0.5, 3500); pesar(m.b, m.fluxo, null, 300); pesar(m.b, m.fluxo, 0.7, 4000);
+  assert.equal(o2.filter((t) => /prato anterior sem comanda/.test(t)).length, 1);
+  // voz desligada não muda o fluxo: quem decide falar é a tela (config voz.ligada)
+});
+
 teste("Fila: grava em disco, sobrevive a reinício e marca dúvida se caiu no meio", () => {
   const p = pasta();
   const f = new Fila(p);

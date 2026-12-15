@@ -28,6 +28,16 @@ export const PADRAO_FLUXO = {
 };
 
 /**
+ * Frase da tela -> frase falada: sem "✓", sem o que está entre parênteses, sem códigos compridos (o leitor de voz
+ * leria "sete oito nove quatro...") e sem pontuação repetida.
+ */
+export function textoFalado(t) {
+  return String(t ?? "").replace(/[✓✔]/g, "").replace(/\([^)]*\)/g, "").replace(/\b(código|codigo)\s+\d{5,}\.?/gi, "").replace(/\d{5,}/g, "")
+    .replace(/\s+([.,!?])/g, "$1").replace(/([.!?])\s*\.+/g, "$1").replace(/\s{2,}/g, " ").replace(/^[\s.,]+|[\s.,]+$/g, "").trim()
+    .replace(/[^.!?]$/, (c) => c + ".");        // termina com ponto: a voz fecha a frase
+}
+
+/**
  * Código de barras EAN válido (EAN-13 ou EAN-8): só números, tamanho certo e dígito verificador certo (pesos 3,1
  * a partir da direita). Etiqueta de verdade sempre tem o verificador certo (o leitor confere); errado = digitado.
  */
@@ -92,7 +102,26 @@ export class Fluxo {
 
   tocar() { this.ultimaAtividade = this.agora(); }
   /** soNaFase: aviso que só faz sentido nessa fase (ex.: "Comanda recebida, aguarde o peso" some quando o peso registra). */
-  avisar(texto, detalhe = "", cor = "aviso", { soNaFase = null } = {}) { this.aviso = { texto, detalhe, cor, soNaFase, ate: this.agora() + this.cfg.avisoMs }; this.adicionado = null; }
+  avisar(texto, detalhe = "", cor = "aviso", { soNaFase = null } = {}) {
+    this.aviso = { texto, detalhe, cor, soNaFase, ate: this.agora() + this.cfg.avisoMs }; this.adicionado = null;
+    // "Primeiro pese o prato" + "ou bipe a bebida..." = uma frase só
+    this.falar(!detalhe ? texto : /^[a-zà-ú]/.test(detalhe) ? `${texto}, ${detalhe}` : `${texto}. ${detalhe}`, { sempre: !!this.naBipada });
+  }
+
+  /**
+   * VOZ (0.3.3, pedido do dono): o que o quiosque FALA (voz do Windows, quem fala é a tela do quiosque).
+   * `fala.seq` só cresce: a tela fala quando muda. A mesma frase de novo em menos de 4 s não repete (aviso que
+   * volta a cada leitura da balança); `sempre` = resposta a uma ação do cliente (cada bebida bipada).
+   */
+  falar(texto, { sempre = false } = {}) {
+    const t = textoFalado(texto);
+    if (!t) return;
+    const agora = this.agora();
+    // a mesma frase sem parar (a cada leitura) = fala 1 vez; volta a falar depois de 4 s sem ela
+    if (!sempre && this.fala && this.fala.texto === t && agora - this.fala.em < 4000) { this.fala.em = agora; return; }
+    this.falaSeq = (this.falaSeq || 0) + 1;
+    this.fala = { seq: this.falaSeq, texto: t, em: agora };
+  }
   temAlgo() { return !!(this.pedido.prato || this.pedido.bebidas.length); }
 
   /** Chamar a cada leitura da balança e a cada ~250 ms. */
@@ -121,7 +150,13 @@ export class Fluxo {
     // dono). Mas pode ser OUTRO cliente (o anterior saiu sem bipar): o anterior vira pendente em `bloqueioS` s
     // (não nos 20 s de sempre) e o prato novo é pesado — ninguém paga o prato de outro por engano
     const bloqueado = naBalanca && this.fase === "comanda" && !!this.pedido.prato;
-    if (bloqueado && !this.bloqueadoDesde) this.bloqueadoDesde = agora;
+    if (bloqueado && !this.bloqueadoDesde) { this.bloqueadoDesde = agora; this.bloqueioFalado = false; }
+    // fala só com o peso parado (ou depois de 2,5 s): o mesmo prato posto de volta vira "Este prato já foi pesado"
+    // quando estabiliza, e o cliente não ouve as duas frases uma em cima da outra
+    if (bloqueado && !this.bloqueioFalado && (sit.estado === "estavel" || agora - this.bloqueadoDesde > 2500)) {
+      this.bloqueioFalado = true;
+      this.falar("Tem um prato anterior sem comanda. Se é seu, bipe a comanda. Se não é, aguarde um instante.");
+    }
     if (!bloqueado) this.bloqueadoDesde = 0;
     if (bloqueado && agora - this.bloqueadoDesde > (this.cfg.bloqueioS ?? 8) * 1000) {
       this.registrar("prato-anterior-sem-comanda", { kg: this.pedido.prato.liquidoKg });
@@ -173,10 +208,18 @@ export class Fluxo {
     this.tocar();
     // comanda bipada enquanto o peso estabilizava: o pedido fecha agora (o prato fica travado até sair)
     if (this.pedido.comanda) this.concluir();
+    else this.falar("Peso registrado. Retire o prato e bipe sua comanda.", { sempre: true });
   }
 
   /** Um código lido pelo leitor (comanda ou produto). */
   codigo(texto) {
+    // aviso que responde a uma bipada é falado sempre (bipou errado de novo = ouve de novo); aviso que volta a cada
+    // leitura da balança fala 1 vez
+    this.naBipada = true;
+    try { return this.tratarCodigo(texto); } finally { this.naBipada = false; }
+  }
+
+  tratarCodigo(texto) {
     const c = classificar(texto, this.cfg);
     if (!c) return this.estado();
     // leitura dupla: o mesmo código de novo logo em seguida (leitor que lê 2 vezes, dedo que bipa 2 vezes) não
@@ -243,6 +286,7 @@ export class Fluxo {
     this.aviso = null;             // aviso anterior ("Primeiro pese o prato ou bipe a bebida"...) já foi atendido
     this.registrar("bebida", p.codigo);
     if (this.fase === "inicio") this.fase = "comanda";
+    this.falar("Bebida adicionada.", { sempre: true });
     return this.estado();
   }
 
@@ -253,6 +297,7 @@ export class Fluxo {
     this.fase = "concluido";
     this.concluido = { comanda: pedido.comanda, id, total: totalDo(pedido), ate: this.agora() + this.cfg.concluidoMs };
     this.pedido = { prato: null, bebidas: [], comanda: null };
+    this.falar(`Comanda ${Number(pedido.comanda)} registrada. Obrigado!`, { sempre: true });
   }
 
   expirar() {
@@ -311,6 +356,7 @@ export class Fluxo {
     if (a && !this.aviso && (this.fase === "comanda" || this.fase === "retire") && s.estado !== "problema" && this.agora() - a.em < this.cfg.adicionadoMs) {
       out.adicionado = { seq: a.seq, codigo: a.codigo, nome: a.nome, qtd: a.qtd };
     }
+    out.fala = this.fala ? { seq: this.fala.seq, texto: this.fala.texto } : null;
     return out;
   }
 }

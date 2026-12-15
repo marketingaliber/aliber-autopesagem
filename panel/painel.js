@@ -132,7 +132,31 @@ const CAMPOS = [
   ["c-p-estabilidadeMs", "prato.estabilidadeMs", "num"], ["c-p-toleranciaGramas", "prato.toleranciaGramas", "num"],
   ["c-f-inatividadeS", "fluxo.inatividadeS", "num"], ["c-f-comandaMaxDigitos", "fluxo.comandaMaxDigitos", "num"], ["c-f-comandaPrefixo", "fluxo.comandaPrefixo"], ["c-f-ean8", "fluxo.aceitarEan8", "bool"],
   ["c-l-modo", "leitor.modo"], ["c-l-porta", "leitor.porta"], ["c-l-segurar", "leitor.segurarBipadas", "bool"],
+  ["c-v-ligada", "voz.ligada", "bool"], ["c-v-volume", "voz.volume", "num"], ["c-v-velocidade", "voz.velocidade", "num"],
 ];
+
+// Testar voz: fala aqui no painel com a mesma voz que o quiosque usa (voz do Windows em português)
+function vozPt() {
+  const vs = (window.speechSynthesis && speechSynthesis.getVoices()) || [];
+  const pt = (v) => /^pt[-_]?BR/i.test(v.lang || "") || /portugu.s.*brasil|brazil/i.test(v.name || "");
+  return { vs, v: vs.find((v) => pt(v) && /maria/i.test(v.name)) || vs.find((v) => pt(v) && v.localService) || vs.find(pt) || vs.find((v) => /^pt/i.test(v.lang || "")) || null };
+}
+document.addEventListener("click", (ev) => {
+  if (ev.target?.id !== "c-v-testar") return;
+  const msg = document.getElementById("c-v-msg");
+  if (!window.speechSynthesis) { msg.textContent = "Este computador não tem leitor de voz."; return; }
+  const falarAgora = () => {
+    const { vs, v } = vozPt();
+    if (!v) { msg.textContent = `Nenhuma voz em português instalada (${vs.length} voz(es) no Windows). Instale em Configurações > Hora e idioma > Fala > Adicionar vozes > Português (Brasil).`; return; }
+    const u = new SpeechSynthesisUtterance("Peso registrado. Retire o prato e bipe sua comanda.");
+    u.voice = v; u.lang = v.lang || "pt-BR";
+    u.volume = Math.max(0, Math.min(1, Number(document.getElementById("c-v-volume").value || 100) / 100));
+    u.rate = Number(document.getElementById("c-v-velocidade").value || 1);
+    speechSynthesis.cancel(); speechSynthesis.speak(u);
+    msg.textContent = `Falando com: ${v.name} (${v.lang}).`;
+  };
+  if (!speechSynthesis.getVoices().length) { speechSynthesis.onvoiceschanged = falarAgora; setTimeout(falarAgora, 800); } else falarAgora();
+});
 const pegar = (o, k) => k.split(".").reduce((x, p) => x?.[p], o);
 function colocar(o, k, v) { const ps = k.split("."); let x = o; while (ps.length > 1) { const p = ps.shift(); x = x[p] = x[p] || {}; } x[ps[0]] = v; }
 

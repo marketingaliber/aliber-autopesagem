@@ -96,7 +96,40 @@ const kgTxt = (v) => Number(v || 0).toFixed(3).replace(".", ",");
 const brl = (v) => Number(v || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 const esc = (t) => String(t ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
+/* VOZ (0.3.3): fala as instruções com a voz do Windows em português (Maria). Fala quando `e.fala.seq` muda; ao
+   abrir não repete a última fala. Sem voz em português no Windows: não fala (avisa o registro, para o técnico
+   instalar em Configurações > Hora e idioma > Fala). */
+const voz = { seq: null, escolhida: null, avisou: "" };
+function escolherVoz() {
+  const vs = (window.speechSynthesis && speechSynthesis.getVoices()) || [];
+  const pt = (v) => /^pt[-_]?BR/i.test(v.lang || "") || /portugu.s.*brasil|brazil/i.test(v.name || "");
+  voz.escolhida = vs.find((v) => pt(v) && /maria/i.test(v.name)) || vs.find((v) => pt(v) && v.localService) || vs.find(pt)
+    || vs.find((v) => /^pt/i.test(v.lang || "")) || null;
+  const info = { voz: voz.escolhida ? `${voz.escolhida.name} (${voz.escolhida.lang})` : null, vozes: vs.length };
+  const chave = JSON.stringify(info);
+  if (vs.length && chave !== voz.avisou) { voz.avisou = chave; window.aliber.vozInfo?.(info).catch(() => {}); }
+}
+if (window.speechSynthesis) { speechSynthesis.onvoiceschanged = escolherVoz; escolherVoz(); }
+function falar(e) {
+  const f = e.fala;
+  if (voz.seq === null) { voz.seq = f ? f.seq : 0; return; }
+  if (!f || f.seq === voz.seq) return;
+  voz.seq = f.seq;
+  const cfg = e.voz || {};
+  if (cfg.ligada === false || !window.speechSynthesis) return;
+  if (!voz.escolhida) escolherVoz();
+  if (!voz.escolhida) return;
+  const u = new SpeechSynthesisUtterance(f.texto);
+  u.voice = voz.escolhida; u.lang = voz.escolhida.lang || "pt-BR";
+  u.volume = Math.max(0, Math.min(1, (cfg.volume ?? 100) / 100));
+  u.rate = Math.max(0.6, Math.min(1.6, cfg.velocidade ?? 1));
+  u.onerror = (ev) => { if (ev.error !== "interrupted" && ev.error !== "canceled") window.aliber.vozInfo?.({ erro: ev.error }).catch(() => {}); };
+  speechSynthesis.cancel();                  // fala nova corta a anterior (o cliente já está no passo seguinte)
+  speechSynthesis.speak(u);
+}
+
 function desenhar(e) {
+  try { falar(e); } catch {}
   const f = $("#frase");
   f.textContent = e.frase || "";
   f.className = "frase " + (e.cor || "");

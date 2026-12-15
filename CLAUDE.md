@@ -333,6 +333,24 @@ não programa: explique em português simples, com passo a passo, e entregue sem
   - Ainda não visto no PC: conferir no 1º teste que o cliente consegue pesar/bipar durante o lançamento e que
     nenhuma bipada aparece no PDV+ (registro `bipada-segurada` durante `robo-modo fundo`).
 
+- 0.3.3 (15/12, pedido do dono: "comandos por voz de acordo com as instruções da tela", voz do Windows):
+  - O QUIOSQUE FALA (speechSynthesis do Chromium = vozes SAPI do Windows; escolhe pt-BR, de preferência "Maria").
+    O `Fluxo` decide O QUE falar (`falar(texto, {sempre})` → `estado().fala = {seq, texto}`); a tela do quiosque
+    fala quando `fala.seq` muda (ao abrir não repete a última). Momentos: peso registrado ("Peso registrado.
+    Retire o prato e bipe sua comanda."), cada bebida ("Bebida adicionada."), comanda ("Comanda 16 registrada.
+    Obrigado!"), todos os avisos (`avisar` fala "texto. detalhe" via `textoFalado`: sem ✓, sem parênteses, sem
+    números de 5+ dígitos) e prato anterior sem comanda (só com o peso parado ou depois de 2,5 s, para o prato
+    posto de volta ouvir só "Este prato já foi pesado"). Calado enquanto pesa e na contagem. Aviso que responde a
+    uma bipada (`naBipada`) fala sempre; o que volta a cada leitura da balança fala 1 vez (4 s sem ele = de novo).
+    Fala nova corta a anterior (`speechSynthesis.cancel`).
+  - Config `voz: { ligada, volume 0-100, velocidade }` (Técnico > "Voz do quiosque", botão "Testar voz" fala no
+    painel e diz qual voz achou). Vai junto do estado do quiosque (`e.voz`). `autoplayPolicy:
+    "no-user-gesture-required"` no webPreferences (bipada pelo gancho não é "gesto" para o Chromium). A tela manda
+    qual voz achou / erro de fala para o registro (`voz`, canal `voz:info`). Sem voz pt no Windows = não fala;
+    instalar em Configurações > Hora e idioma > Fala > Adicionar vozes > Português (Brasil). Precisa caixa de som.
+  - main.js: o último estado sempre chega ao quiosque (antes, dentro dos 200 ms, esperava a consulta de 1 s).
+  - Teste no Linux com voz falsa: `testes/electron-voz.cjs` (rodar na cópia com node_modules; config com balança "simulador").
+
 ## Testes
 - `node testes/rodar.js` (fluxo, fila, robô, balança, leitor; banco real com `BANCO_PDV=/caminho/navi_db.db`).
 - `node testes/backtest.js` (padrão 1500 quiosque + 300 robô + 100 ponta a ponta, ~70 s; `--rapido`;
