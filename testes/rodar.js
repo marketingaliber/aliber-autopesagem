@@ -7,7 +7,7 @@ import { Balanca, parsearToledo } from "../core/balanca.js";
 import { Prato } from "../core/prato.js";
 import { Fluxo, classificar, PADRAO_FLUXO } from "../core/fluxo.js";
 import { Fila } from "../core/fila.js";
-import { Robo, ErroRobo, confere, esperado, conferenciaPdv } from "../core/robo.js";
+import { Robo, ErroRobo, confere, esperado, conferenciaPdv, executorSimulado } from "../core/robo.js";
 import { MontadorTeclado, separarCodigos } from "../core/leitor.js";
 import { lerCatalogo, itensDaComanda, tipoImagem } from "../core/pdv.js";
 import { executorTelaPdv, reconhecer, termoBusca, passosDoPedido, botoesQuantidade, normalizarOcr, numeroNoCampo, textoDoCampo, totalDaTela, termoInteiro, cartaoDoProduto, AjudanteTela } from "../core/telapdv.js";
@@ -1182,6 +1182,135 @@ teste("Relatório para o suporte: resumo com erro, passo a passo e fotos", async
   const txt = fs.readFileSync(path.join(dir, "relatorio.txt"), "utf8");
   assert.match(txt, /não encontrou o produto/); assert.match(txt, /passo a passo/); assert.match(txt, /diagnostico\/x\.png/);
   assert.ok(fs.existsSync(path.join(dir, "diagnostico", "x.png"))); assert.ok(fs.existsSync(path.join(dir, "registro-2026-12.log")));
+});
+
+teste("Comanda 53 do Galpão (16/12): '53|' lido 'sal' no campo = Enter e confere pelo título (antes: 15 tentativas sem Enter)", async () => {
+  const pdv = galpao(new PdvFalso({ produtos: [...PRODUTOS, AGUA], comandas: [5, 3, 53] }));
+  pdv.campoIlegivel = true;
+  const ex = executorTelaPdv({ ajudante: pdv.ajudante(), fator: 0.01 });
+  await comTempoReal(() => ex.lancar(tresAguas(53)));
+  assert.deepEqual(pdv.salvos, { 53: aguas(3) }); assert.equal(pdv.tela, "lista");
+  const sv = ex.ultimaTrilha().find((p) => p.passo === "enter-sem-ver");
+  assert.ok(sv, "Enter sem ver"); assert.equal(sv.campo, "ilegivel"); assert.equal(sv.tentativa, 0, "já na 1ª tentativa");
+  assert.ok(!ex.ultimaTrilha().some((p) => p.passo === "numero-nao-apareceu"));
+});
+
+teste("Campo ilegível em TODAS as comandas 1-80 (com as manias do Galpão): abre a certa e nunca salva em outra", async () => {
+  const nums = Array.from({ length: 80 }, (_, i) => i + 1);
+  for (const ilegivel of [true, false]) {
+    const pdv = galpao(new PdvFalso({ produtos: [...PRODUTOS, AGUA], comandas: nums }));
+    pdv.campoIlegivel = ilegivel;
+    const ex = executorTelaPdv({ ajudante: pdv.ajudante(), fator: 0.01 });
+    for (const n of nums) {
+      const r = await comTempoReal(() => ex.testarComanda(n));
+      assert.ok(r.ok, `comanda ${n} (ilegível ${ilegivel}): ${r.erro}`);
+      assert.equal(pdv.tela, "lista", `comanda ${n}: voltou para a lista`);
+    }
+    assert.deepEqual(pdv.salvos, {}, "o teste nunca salva nada");
+  }
+});
+
+teste("Campo ilegível + teclas perdidas (sementes): abre a comanda certa ou para; comanda errada nunca é salva", async () => {
+  let abriu = 0;
+  for (let s = 1; s <= 40; s++) {
+    // abrir a comanda com 15% das teclas perdidas (o "5" ou o "3" some: comanda 3 ou 5 abre e o título acusa)
+    const pdv = galpao(new PdvFalso({ produtos: [...PRODUTOS, AGUA], comandas: [3, 5, 35, 53, 55, 33], semente: s }));
+    pdv.campoIlegivel = true; pdv.perdeTecla = 0.15;
+    const ex = executorTelaPdv({ ajudante: pdv.ajudante(), fator: 0.01 });
+    const r = await comTempoReal(() => ex.testarComanda(53));
+    if (r.ok) abriu++;
+    assert.equal(pdv.tela, "lista", `semente ${s}`); assert.deepEqual(pdv.salvos, {}, `semente ${s}`);
+    // lançamento inteiro com 5% perdidas: nunca salva em outra comanda (a busca do produto pode falhar: para sem lançar)
+    const pdv2 = galpao(new PdvFalso({ produtos: [...PRODUTOS, AGUA], comandas: [3, 5, 35, 53, 55, 33], semente: s }));
+    pdv2.campoIlegivel = true; pdv2.perdeTecla = 0.05;
+    const ex2 = executorTelaPdv({ ajudante: pdv2.ajudante(), fator: 0.01 });
+    const e = await comTempoReal(() => ex2.lancar(tresAguas(53)).then(() => null, (x) => x));
+    for (const k of Object.keys(pdv2.salvos)) assert.equal(k, "53", `semente ${s}: salvou na comanda ${k}`);
+    if (e) assert.ok(e instanceof ErroRobo && e.nadaLancado, `semente ${s}: ${e.message}`);
+  }
+  assert.ok(abriu >= 36, `abriu a 53 em ${abriu}/40`);
+});
+
+teste("Teste das comandas (Painel): abre e sai sem salvar; PDV+ fechado = para", async () => {
+  const pdv = galpao(new PdvFalso({ produtos: [...PRODUTOS, AGUA], comandas: [7, 21] }));
+  pdv.salvos = { 21: aguas(1) };                       // comanda em uso continua igual
+  const ex = executorTelaPdv({ ajudante: pdv.ajudante(), fator: 0.01 });
+  let r = await comTempoReal(() => ex.testarComanda(21));
+  assert.ok(r.ok); assert.equal(r.campo, "campo"); assert.deepEqual(pdv.salvos, { 21: aguas(1) }); assert.equal(pdv.tela, "lista");
+  r = await comTempoReal(() => ex.testarComanda(99));
+  assert.equal(r.ok, false); assert.match(r.erro, /não existe/); assert.equal(pdv.tela, "lista");
+  pdv.aberto = false;
+  r = await comTempoReal(() => ex.testarComanda(7));
+  assert.equal(r.ok, false); assert.equal(r.parar, true); assert.match(r.erro, /não está aberto/);
+});
+
+teste("Teste das comandas no serviço: robô espera, banco conferido, para se o PDV+ guardar algo, vai para o relatório", async () => {
+  await comTempoReal(async () => {
+    const nums = [1, 2, 3, 4, 5, 6];
+    const montarSrv = ({ guarda = false, abertasAntes = [], modo = "pdv" } = {}) => {
+      const dir = pasta();
+      fs.writeFileSync(path.join(dir, "config.json"), JSON.stringify({ robo: { modo }, produtoKg: "1" }));
+      const pdv = galpao(new PdvFalso({ produtos: [...PRODUTOS, AGUA], comandas: nums }));
+      pdv.campoIlegivel = true;
+      for (const n of abertasAntes) pdv.salvos[n] = aguas(1);
+      const ex = executorTelaPdv({ ajudante: pdv.ajudante(), fator: 0.01 });
+      // retrato do "banco": comanda aberta = tem itens salvos (ou, com `guarda`, foi aberta pelo teste)
+      const lerRetrato = async () => Object.fromEntries(nums.map((n) => [n, { aberta: !!pdv.salvos[n] || (guarda && (pdv.abertas || []).includes(n)), itens: (pdv.salvos[n] || []).map((x) => x.nome).join(",") }]));
+      const vidros = [];
+      const srv = new Servico({ pasta: dir, lerCat: async () => null, executor: ex, conferencia: conferenciaSimuladaTeste(), lerRetrato, vidro: { ligar: (m) => vidros.push("ligar " + m), desligar: (m) => vidros.push("desligar " + m), porCima() {} } });
+      srv.cat = { produtos: new Map(), comandas: new Set(nums), lidoEm: Date.now() };
+      return { srv, pdv, dir, vidros };
+    };
+    // normal: todas abrem (pelo título: campo ilegível), nada muda no banco
+    let { srv, pdv, dir, vidros } = montarSrv();
+    let r = await srv.iniciarTesteComandas();
+    assert.deepEqual(r, { iniciado: true, total: 6 });
+    assert.match(srv.motivoOcupado(), /teste das comandas/);
+    // "Lançar agora" do atendente também espera o teste (os dois mexeriam na tela do PDV+ ao mesmo tempo)
+    const idF = srv.fila.adicionar({ comanda: 4, prato: null, bebidas: [{ codigo: "129", lido: AGUA.barras, nome: AGUA.nome, qtd: 1 }] });
+    srv.robo.lancarAgora(idF); await srv.robo.ciclo();
+    assert.equal(srv.fila.get(idF).status, "aguardando"); assert.match(srv.robo.motivoEspera, /teste das comandas/);
+    await assert.rejects(() => srv.iniciarTesteComandas(), /já está rodando/);
+    await srv.testeRodando;
+    let t = srv.resumoTeste();
+    assert.equal(t.motivoFim, "concluído"); assert.equal(t.ok, 6); assert.equal(t.falhas, 0); assert.equal(t.peloTitulo, 3, "3, 4 e 6 ilegíveis (1, 2 e 5 o OCR ainda decodifica)"); assert.deepEqual(t.mudancas, []);
+    assert.deepEqual(pdv.abertas, nums); assert.deepEqual(pdv.salvos, {}); assert.equal(pdv.tela, "lista");
+    // terminou o teste: o pedido que esperava vai
+    await srv.robo.ciclo(); assert.equal(srv.fila.get(idF).status, "conferido", JSON.stringify(srv.fila.get(idF).historico) + srv.fila.get(idF).ultimoErro); assert.deepEqual(pdv.salvos, { 4: aguas(1) }); pdv.salvos = {};
+    assert.equal(vidros.length, 14, "6 comandas + o pedido que esperava, liga e desliga cada"); assert.equal(srv.motivoOcupado()?.includes("teste") ?? false, false);
+    assert.ok(fs.existsSync(path.join(dir, "teste-comandas.json")));
+    assert.equal(srv.painel().testeComandas.ok, 6);
+    const pastaRel = srv.relatorio(dir, "0.3.4");
+    assert.match(fs.readFileSync(path.join(pastaRel, "relatorio.txt"), "utf8"), /TESTE DAS COMANDAS[\s\S]*6 de 6 abriram certo/);
+    // resultado salvo é lido de novo depois de reabrir o programa
+    const srv2 = new Servico({ pasta: dir, lerCat: async () => null, executor: executorSimulado() });
+    assert.equal(srv2.resumoTeste().ok, 6);
+    // comandas abertas antes: pede confirmação; confirmado, testa e não mexe nos itens delas
+    ({ srv, pdv } = montarSrv({ abertasAntes: [2, 5] }));
+    r = await srv.iniciarTesteComandas();
+    assert.deepEqual(r, { confirmar: true, abertas: [2, 5], total: 6 });
+    r = await srv.iniciarTesteComandas({ confirmar: true }); await srv.testeRodando;
+    t = srv.resumoTeste();
+    assert.equal(t.ok, 6); assert.deepEqual(t.mudancas, []); assert.deepEqual(Object.keys(pdv.salvos), ["2", "5"]);
+    // PDV+ guarda algo ao abrir e sair: para depois das 3 primeiras
+    ({ srv, pdv } = montarSrv({ guarda: true }));
+    await srv.iniciarTesteComandas(); await srv.testeRodando;
+    t = srv.resumoTeste();
+    assert.equal(t.feitos, 3); assert.match(t.motivoFim, /guardou alguma coisa/); assert.deepEqual(t.mudancas.map((m) => m.numero), [1, 2, 3]);
+    // PDV+ fechado: para na 1ª
+    ({ srv, pdv } = montarSrv());
+    pdv.aberto = false;
+    await srv.iniciarTesteComandas(); await srv.testeRodando;
+    t = srv.resumoTeste();
+    assert.equal(t.feitos, 1); assert.match(t.motivoFim, /não está aberto/);
+    // parar no meio
+    ({ srv, pdv } = montarSrv());
+    await srv.iniciarTesteComandas(); srv.pararTesteComandas(); await srv.testeRodando;
+    assert.match(srv.resumoTeste().motivoFim, /parado pelo técnico/);
+    // robô em simulação: não testa
+    ({ srv } = montarSrv({ modo: "simulacao" }));
+    await assert.rejects(() => srv.iniciarTesteComandas(), /SIMULAÇÃO/);
+  });
 });
 
 /* ---------------- banco real (só se o backup estiver na máquina) ---------------- */

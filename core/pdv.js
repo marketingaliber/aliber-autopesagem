@@ -211,6 +211,52 @@ export async function itensDaComanda(pasta, numero) {
   });
 }
 
+/**
+ * Retrato de TODAS as comandas numa leitura só (teste das comandas, 0.3.4): para cada número, se está aberta e
+ * quais itens tem. Comparar o retrato de antes e de depois mostra se o teste mudou alguma comanda no PDV+.
+ * Devolve { [numero]: { aberta, itens: "id,id,..." } }.
+ */
+export async function retratoDasComandas(pasta) {
+  return comCopia(pasta, (db) => {
+    const ts = tabelas(db);
+    exigir(["venda", "venda_item", "venda_atendimento", "comanda_config"].every((t) => ts.has(t)), "O banco do PDV+ não tem as tabelas de comanda.");
+    const linhas = db.prepare(`select cast(c.numero as integer) as numero, v.id_venda as venda
+        from comanda_config c
+        left join venda_atendimento a on a.id_comanda_config = c.id_comanda_config and a.data_hora_deletado is null
+        left join venda v on v.id_venda = a.id_venda and v.data_hora_deletado is null
+              and v.data_hora_finalizada is null and coalesce(v.cancelada_pelo_usuario, 0) = 0
+       where c.data_hora_deletado is null`).all();
+    const out = {}, vendas = new Map();
+    for (const l of linhas) {
+      const n = Number(l.numero);
+      if (!out[n]) out[n] = { aberta: false, itens: "" };
+      if (l.venda != null) { out[n].aberta = true; vendas.set(String(l.venda), n); }
+    }
+    if (vendas.size) {
+      const ids = [...vendas.keys()];
+      const porVenda = new Map();
+      for (let i = 0; i < ids.length; i += 500) {
+        const parte = ids.slice(i, i + 500);
+        const itens = db.prepare(`select id_venda as venda, id_venda_item as id, qtd from venda_item
+           where id_venda in (${parte.map(() => "?").join(",")}) and data_hora_deletado is null`).all(...parte);
+        for (const it of itens) porVenda.set(String(it.venda), [...(porVenda.get(String(it.venda)) || []), `${it.id}x${Number(it.qtd)}`]);
+      }
+      for (const [v, n] of vendas) out[n].itens = [out[n].itens, ...(porVenda.get(v) || [])].filter(Boolean).sort().join(",");
+    }
+    return out;
+  });
+}
+
+/** O que mudou entre dois retratos: [{ numero, antes, depois }]. */
+export function diferencasComandas(antes, depois) {
+  const d = [];
+  for (const n of new Set([...Object.keys(antes || {}), ...Object.keys(depois || {})])) {
+    const a = antes?.[n] || { aberta: false, itens: "" }, b = depois?.[n] || { aberta: false, itens: "" };
+    if (a.aberta !== b.aberta || a.itens !== b.itens) d.push({ numero: Number(n), antes: a, depois: b });
+  }
+  return d.sort((x, y) => x.numero - y.numero);
+}
+
 /** Procura o banco do PDV+ nos lugares de costume (pasta do sistema pode ter o nome da marca, ex.: "Aliber Sistema"). */
 export function procurarBancos() {
   if (process.platform !== "win32") return [];

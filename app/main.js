@@ -306,6 +306,8 @@ app.whenReady().then(() => {
     if (r.foto) { try { r.fotoDados = "data:image/png;base64," + fs.readFileSync(r.foto).toString("base64"); } catch {} }
     return r;
   });
+  canal("teste:comandas", (confirmar) => srv.iniciarTesteComandas({ confirmar: !!confirmar }));
+  canal("teste:comandasParar", () => srv.pararTesteComandas());
   canal("relatorio:gerar", async () => {
     const dir = srv.relatorio(app.getPath("desktop"), app.getVersion());
     let arquivo = dir;

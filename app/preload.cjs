@@ -30,6 +30,8 @@ contextBridge.exposeInMainWorld("aliber", {
   lancarAgora: (id) => chamar("robo:lancarAgora", id),
   liberarBalanca: () => chamar("balanca:liberar"),
   diagnosticarRobo: () => chamar("robo:diagnosticar"),
+  testarComandas: (confirmar) => chamar("teste:comandas", confirmar),
+  pararTesteComandas: () => chamar("teste:comandasParar"),
   gerarRelatorio: () => chamar("relatorio:gerar"),
   testeCodigo: (c) => chamar("teste:codigo", c),
   testePeso: (kg) => chamar("teste:peso", kg),

@@ -304,6 +304,8 @@ function pdvComManias(S, semente, comandas, { leve = false } = {}) {
   liga("desembrulha", 0.2, () => { pdv.desembrulha = true; });
   liga("categoriaErrada", 0.2, () => { pdv.categoria = "Refrigerantes"; });
   liga("sobraNoCampo", 0.15, () => { pdv.campo = S.pick(["7894900530001", "8", "1", "0001", "78949"]); });
+  // Galpão 16/12: o número do campo sai como letras ("53|" = "sal") e nada em 3x
+  liga("campoIlegivel", 0.25, () => { pdv.campoIlegivel = true; });
   if (!leve) {
     liga("perdeTecla", 0.3, () => { pdv.perdeTecla = S.pick([0.01, 0.03, 0.06]); });
     liga("perdeClique", 0.3, () => { pdv.perdeClique = S.pick([0.01, 0.03, 0.06]); });
@@ -386,7 +388,9 @@ function conferirPdv(fila, pdv, conf, { robo = null, rodou = true } = {}) {
     const esperado = (porComanda.get(c) || []).sort().join(";");
     if (salvo !== esperado && !duvidas.has(c)) v.push(`comanda ${c}: PDV+ tem [${salvo}] e os pedidos conferidos somam [${esperado}]`);
   }
-  if (pdv.itens.length && !parouEmDuvida) v.push(`PDV+ ficou com itens NÃO salvos na tela: ${pdv.itens.map((x) => x.nome).join(", ")}`);
+  // o robô nunca mexeu no PDV+ (nenhum pedido chegou a ele): o lixo de antes não é dele
+  const robôMexeu = fila.itens.some((x) => (x.tentativas || 0) > 0);
+  if (pdv.itens.length && !parouEmDuvida && robôMexeu) v.push(`PDV+ ficou com itens NÃO salvos na tela: ${pdv.itens.map((x) => x.nome).join(", ")}`);
   if (!["lista", "inicio"].includes(pdv.tela) && !parouEmDuvida && rodou) v.push(`PDV+ terminou na tela "${pdv.tela}"${pdv.numero ? " " + pdv.numero : ""}`);
   return v;
 }

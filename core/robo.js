@@ -67,8 +67,9 @@ export function conferenciaPdv(pastaPdv, { ler = itensDaComanda, tempoLimiteMs =
 export const conferenciaSimulada = { async antes() { return { itens: [] }; }, async depois() { return { ok: true, faltam: [], novos: [] }; } };
 
 export class Robo {
-  constructor({ fila, executor, conferencia, registrar = () => {}, intervaloMs = 300, vidro = null, podeUsarTela = () => true, motivoOcupado = () => null, modoTela = () => "aguarde" }) {
-    Object.assign(this, { fila, executor, conferencia, registrar, intervaloMs, vidro, podeUsarTela, motivoOcupado, modoTela });
+  constructor({ fila, executor, conferencia, registrar = () => {}, intervaloMs = 300, vidro = null, podeUsarTela = () => true, motivoOcupado = () => null, modoTela = () => "aguarde", bloqueado = () => null }) {
+    // bloqueado: o PDV+ está sendo usado por outra coisa do programa (teste das comandas) — nem o "Lançar agora" passa
+    Object.assign(this, { fila, executor, conferencia, registrar, intervaloMs, vidro, podeUsarTela, motivoOcupado, modoTela, bloqueado });
     // 0.3.2: lançamento "em segundo plano" (quiosque funcionando por cima) que falhou sem lançar nada = a próxima
     // tentativa usa a tela "Aguarde" (jeito antigo, com o quiosque parado), por garantia
     this.forcarAguarde = false;
@@ -108,6 +109,8 @@ export class Robo {
     if (this.pausado && this.retomaEm && Date.now() >= this.retomaEm) { this.registrar("robo-retomou", { motivo: this.pausado }); this.retomar(); }
     if (this.ocupado || this.pausado) return;
     this.reagendar();
+    const bloq = this.bloqueado();
+    if (bloq) { this.esperandoQuiosque = !!this.fila.proximo(); this.motivoEspera = bloq; return; }
     const forcado = this.forcar ? this.fila.get(this.forcar) : null;
     const item = forcado && forcado.status === "aguardando" ? forcado : this.fila.proximo();
     if (!item) { this.esperandoQuiosque = false; return; }

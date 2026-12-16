@@ -9,9 +9,10 @@ import { Fila } from "./fila.js";
 import { Robo, executorSimulado, conferenciaPdv, conferenciaSimulada } from "./robo.js";
 import { executorTelaPdv, AjudanteTela } from "./telapdv.js";
 import { LeitorSerial } from "./leitor.js";
-import { lerCatalogo } from "./pdv.js";
+import { lerCatalogo, retratoDasComandas, diferencasComandas } from "./pdv.js";
 import { gerarRelatorio } from "./relatorio.js";
 import path from "node:path";
+import fs from "node:fs";
 import { pathToFileURL } from "node:url";
 
 const ATUALIZAR_CATALOGO_MS = 2 * 60000;
@@ -22,8 +23,10 @@ export function ganchoDeveLigar(cfg, quer) {
 }
 
 export class Servico extends EventEmitter {
-  constructor({ pasta, lerCat = lerCatalogo, executor = null, conferencia = null, vidro = null } = {}) {
+  constructor({ pasta, lerCat = lerCatalogo, executor = null, conferencia = null, vidro = null, lerRetrato = retratoDasComandas } = {}) {
     super();
+    this.lerRetrato = lerRetrato;
+    this.teste = null;
     dados.iniciar(pasta);
     this.pasta = pasta;
     this.vidro = vidro;
@@ -49,7 +52,7 @@ export class Servico extends EventEmitter {
       registrar: (ev, d) => dados.registrar(ev, d),
     });
     this.executorFixo = executor; this.conferenciaFixa = conferencia;
-    this.robo = new Robo({ fila: this.fila, ...this.montarRobo(), vidro, podeUsarTela: () => this.quiosqueLivre(), motivoOcupado: () => this.motivoOcupado(), modoTela: () => this.modoDurante(), registrar: (ev, d) => dados.registrar(ev, d) });
+    this.robo = new Robo({ fila: this.fila, ...this.montarRobo(), vidro, podeUsarTela: () => this.quiosqueLivre(), motivoOcupado: () => this.motivoOcupado(), modoTela: () => this.modoDurante(), bloqueado: () => (this.teste?.rodando ? "teste das comandas em andamento (Painel > Teste)" : null), registrar: (ev, d) => dados.registrar(ev, d) });
     this.leitor.on("codigo", (c) => this.codigo(c));
   }
 
@@ -100,6 +103,7 @@ export class Servico extends EventEmitter {
 
   /** Por que o robô não pode usar a tela agora (null = pode). Aparece no painel e no relatório. */
   motivoOcupado() {
+    if (this.teste?.rodando) return "teste das comandas em andamento (Painel > Teste)";
     if (this.modoTecnico?.ligado) return "modo técnico: quiosque minimizado (Ctrl+Shift+M volta)";
     if (this.painelEmUso?.()) return "atendente usando o painel";
     if (this.modoDurante() === "fundo") return null;      // o quiosque continua funcionando por cima
@@ -307,6 +311,88 @@ export class Servico extends EventEmitter {
     return gerarRelatorio({ pastaDados: this.pasta, destino, versao, cfg: this.cfg, painel: this.painel(), fila: this.fila });
   }
 
+  /* ---------------- TESTE DAS COMANDAS (0.3.4, Painel > Teste) ----------------
+   * Depois do erro da comanda 53 no Galpão (16/12: o número do campo saía "sal" no OCR e o robô nunca apertava
+   * Enter), o robô passou a conferir pelo TÍTULO. Este teste prova isso no PC de verdade: abre cada comanda
+   * cadastrada no PDV+ como num lançamento e sai SEM SALVAR (não digita produto, não aperta Salvar). Confere no banco
+   * (cópia) que nenhuma comanda mudou: depois das 3 primeiras (se o PDV+ guardar algo ao abrir e sair, para na hora)
+   * e no fim. O robô da fila espera enquanto o teste roda. Resultado em <dados>/teste-comandas.json e no relatório.
+   */
+  arquivoTeste() { return path.join(this.pasta, "teste-comandas.json"); }
+
+  resumoTeste() {
+    let t = this.teste;
+    if (!t) {
+      if (this.testeSalvo === undefined) { try { this.testeSalvo = JSON.parse(fs.readFileSync(this.arquivoTeste(), "utf8")); } catch { this.testeSalvo = null; } }
+      t = this.testeSalvo;
+      if (!t) return null;
+    }
+    const { parar, ...resto } = t;
+    return { ...resto, ok: t.resultados.filter((r) => r.ok).length, falhas: t.resultados.filter((r) => !r.ok).length,
+      peloTitulo: t.resultados.filter((r) => r.ok && r.campo === "título").length };
+  }
+
+  async iniciarTesteComandas({ confirmar = false } = {}) {
+    if (this.teste?.rodando) throw new Error("O teste já está rodando.");
+    if (this.cfg.robo.modo !== "pdv") throw new Error("O robô está em SIMULAÇÃO (Técnico > Robô): o teste precisa do robô no PDV+.");
+    if (this.robo.ocupado) throw new Error("O robô está lançando um pedido agora. Tente daqui a pouco.");
+    if (!this.cat) await this.atualizarCatalogo();
+    if (!this.cat) throw new Error(this.erroCatalogo || "Não consegui ler o cadastro do PDV+.");
+    const numeros = [...this.cat.comandas].map(Number).filter((n) => n > 0).sort((a, b) => a - b);
+    if (!numeros.length) throw new Error("O PDV+ não tem comandas cadastradas.");
+    const antes = await this.lerRetrato(this.cfg.pastaPdv);
+    const abertas = Object.entries(antes).filter(([, v]) => v.aberta).map(([n]) => Number(n)).sort((a, b) => a - b);
+    if (abertas.length && !confirmar) return { confirmar: true, abertas, total: numeros.length };
+    this.teste = { rodando: true, parar: false, inicio: new Date().toISOString(), fim: null, total: numeros.length, feitos: 0, atual: null,
+      resultados: [], abertasAntes: abertas, mudancas: null, motivoFim: null };
+    dados.registrar("teste-comandas-inicio", { total: numeros.length, abertas });
+    this.testeRodando = this.rodarTeste(numeros, antes);
+    return { iniciado: true, total: numeros.length };
+  }
+
+  pararTesteComandas() { if (this.teste?.rodando) this.teste.parar = true; return !!this.teste?.rodando; }
+
+  async rodarTeste(numeros, antes) {
+    const T = this.teste, ex = this.robo.executor;
+    try {
+      for (const [i, n] of numeros.entries()) {
+        if (T.parar) { T.motivoFim = "parado pelo técnico"; break; }
+        while (this.robo.ocupado) await new Promise((r) => setTimeout(r, 300));   // um lançamento que já tinha começado
+        T.atual = n;
+        const modo = this.modoDurante();
+        this.vidro?.ligar(modo);
+        let r;
+        try { r = await ex.testarComanda(n); }
+        catch (e) { r = { ok: false, numero: n, erro: e.message, parar: true }; }
+        finally { this.vidro?.desligar(modo); }
+        T.resultados.push({ numero: n, ok: !!r.ok, ms: r.ms ?? null, campo: r.campo || null, repeticoes: r.repeticoes || 0, erro: r.erro || null });
+        T.feitos = i + 1;
+        if (!r.ok) dados.registrar("teste-comanda-falhou", { numero: n, erro: r.erro, foto: r.foto || null, trilha: r.trilha });
+        if (r.parar) { T.motivoFim = "parou: " + r.erro; break; }
+        if (i === Math.min(2, numeros.length - 1)) {
+          // as 3 primeiras: abrir e sair sem salvar deixou alguma coisa no PDV+? (comanda aberta vazia, item...)
+          const d = diferencasComandas(antes, await this.lerRetrato(this.cfg.pastaPdv)).filter((x) => numeros.slice(0, i + 1).includes(x.numero));
+          if (d.length) { T.mudancas = d; T.motivoFim = "o PDV+ guardou alguma coisa ao abrir e sair das comandas testadas: teste parado"; break; }
+        }
+      }
+      if (!T.motivoFim) T.motivoFim = "concluído";
+      if (!T.mudancas) {
+        try {
+          // só as comandas que o teste abriu (outra mudança pode ser de outro aparelho do restaurante)
+          const testadas = new Set(T.resultados.map((r) => r.numero));
+          T.mudancas = diferencasComandas(antes, await this.lerRetrato(this.cfg.pastaPdv)).filter((x) => testadas.has(x.numero));
+        } catch (e) { T.erroBanco = e.message; }
+      }
+    } catch (e) { T.motivoFim = "erro no teste: " + e.message; }
+    finally {
+      T.rodando = false; T.atual = null; T.fim = new Date().toISOString();
+      const resumo = this.resumoTeste();
+      try { fs.writeFileSync(this.arquivoTeste(), JSON.stringify({ ...T, parar: undefined }, null, 2)); } catch {}
+      dados.registrar("teste-comandas-fim", { motivo: T.motivoFim, total: T.total, feitos: T.feitos, ok: resumo.ok, falhas: resumo.falhas, peloTitulo: resumo.peloTitulo, mudancas: (T.mudancas || []).map((m) => m.numero) });
+      this.emit("teste", resumo);
+    }
+  }
+
   /** Painel do atendente / técnico. */
   painel() {
     const kg = this.cfg.produtoKg ? this.cat?.produtos.get(String(this.cfg.produtoKg)) : null;
@@ -322,6 +408,7 @@ export class Servico extends EventEmitter {
       erroCatalogo: this.erroCatalogo,
       produtoKg: kg ? { codigo: kg.codigo, nome: kg.nome, preco: kg.preco, unidade: kg.unidade } : null,
       modoTecnico: this.modoTecnico || null,
+      testeComandas: this.resumoTeste(),
     };
   }
 }

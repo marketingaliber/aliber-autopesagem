@@ -351,6 +351,30 @@ não programa: explique em português simples, com passo a passo, e entregue sem
   - main.js: o último estado sempre chega ao quiosque (antes, dentro dos 200 ms, esperava a consulta de 1 s).
   - Teste no Linux com voz falsa: `testes/electron-voz.cjs` (rodar na cópia com node_modules; config com balança "simulador").
 
+- 0.3.4 (16/12, relatório do Galpão no 1º almoço com clientes; o dono cogitou "puxar a tomada"):
+  - COMANDA 53: 3 pedidos, 15 tentativas iguais, o robô NUNCA apertou Enter. A foto mostra "53|" certo no campo; o
+    OCR leu "sal" (5=s, 3=a, cursor=l) e em 3x nada. 4ª comanda com erro na leitura do campo pequeno (1, 6, 11, 53).
+    Correção de raiz (`abrirComanda`): a leitura do campo virou ATALHO, não trava. Campo com algo ILEGÍVEL (letra que
+    não é dígito) = Enter na hora; vazio = Enter para traço fino ou a partir da 3ª tentativa; OUTRO número legível =
+    digita de novo, e só dá Enter se o mesmo tamanho for lido IGUAL 2 vezes (OCR lendo sempre errado) ou na última.
+    A prova é o TÍTULO "Comanda N" (letra grande; 41 de 41 certos nos registros) e depois o banco. Comanda errada =
+    sai sem salvar. "Comanda não encontrada" depois de Enter sem ver = tenta de novo (2x = não existe). Trilha:
+    `enter-sem-ver` com `campo` (ilegivel/vazio/outro) e `lido`. PdvFalso `campoIlegivel` (0-9 viram letras; 3x = nada);
+    backtest com essa mania (25%): 0 falhas por ela; com 15% de teclas perdidas abriu a 53 em 100/100 (18 comandas
+    erradas abertas e descartadas, nenhuma salva).
+  - TESTE DAS COMANDAS (Painel > Teste > "Testar todas as comandas"; `Servico.iniciarTesteComandas`, executor
+    `testarComanda`): abre cada comanda do cadastro (comanda_config) como num lançamento e sai SEM SALVAR. O robô da
+    fila espera (`motivoOcupado` e `Robo.bloqueado`: nem o "Lançar agora" passa). Retrato do banco
+    (`pdv.retratoDasComandas`, 1 cópia) antes, depois das 3 primeiras (se o PDV+ guardar algo ao abrir e sair, PARA)
+    e no fim (`diferencasComandas`, só das testadas). Comandas abertas antes = pede confirmação. Resultado em
+    <dados>/teste-comandas.json, no painel (verde = pelo campo, amarelo = pelo título, vermelho = falhou) e no
+    relatório (seção TESTE DAS COMANDAS + o .json). Registro `teste-comandas-inicio/fim`, `teste-comanda-falhou`
+    (com trilha). Critério combinado com o dono: alguma comanda falhar no teste = reconsiderar o projeto.
+  - Backtest: a regra "PDV+ ficou com itens não salvos" só vale se o robô mexeu no PDV+ (semente 118 sem pedidos).
+  - Ainda não corrigido (aguarda o dono): PDV+ fechado gasta as 5 tentativas (pedidos param em erro e não vão
+    sozinhos quando o PDV+ abre); Autopesagem abre com o Windows (HKCU Run) e o PDV+ não; pendentes sem ninguém
+    resolver (16 no dia 16/12); prato posto de volta depois da comanda vira pendente.
+
 ## Testes
 - `node testes/rodar.js` (fluxo, fila, robô, balança, leitor; banco real com `BANCO_PDV=/caminho/navi_db.db`).
 - `node testes/backtest.js` (padrão 1500 quiosque + 300 robô + 100 ponta a ponta, ~70 s; `--rapido`;

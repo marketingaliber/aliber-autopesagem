@@ -37,6 +37,14 @@ export class PdvFalso {
   // (Galpão 09/12 21h: "11" + cursor lido "III"). umSozinhoSome (Galpão 10/12, PDV+ 20.6.0): um "1" SOZINHO no
   // campo (traço fino + cursor) não sai no OCR — "Identificador | Buscar"; umVisivelEm = escala em que aparece.
   textoCampo(escala) {
+    // campoIlegivel (Galpão 16/12, PDV+ 20.6.0): o número pequeno do campo sai como LETRAS ("53|" = "sal") e em 3x
+    // o OCR não lê nada. Mapa: 3 = a (visto), os outros dígitos viram letras parecidas (algumas o robô decodifica
+    // como OUTRO dígito: 7 = T = 1)
+    if (this.campoIlegivel && this.campo) {
+      if ((escala || 1.5) >= 3) return "";
+      const m = { 0: "o", 1: "l", 2: "z", 3: "a", 4: "A", 5: "s", 6: "b", 7: "T", 8: "B", 9: "g" };
+      return this.campo.split("").map((c) => m[c] ?? c).join("") + (this.foco === "id" ? "l" : "");
+    }
     if (this.umSozinhoSome && this.campo === "1" && !((escala || 1.5) >= (this.umVisivelEm || Infinity))) return "";
     const cursor = this.foco !== "id" ? "" : this.cursorComoUm ? (this.umComoI ? "I" : "1") : this.cursorNoOcr ? "|" : "";
     return (this.umComoI ? this.campo.replace(/1/g, "I") : this.campo) + cursor;
@@ -148,6 +156,7 @@ export class PdvFalso {
       const n = /^\d+$/.test(this.campo) && !(this.semZeros && /^0/.test(this.campo)) ? Number(this.campo) : NaN;
       if (!this.comandas.has(n)) return this.aviso("Comanda não encontrada.");
       this.tela = "comanda"; this.numero = n; this.itens = []; this.busca = { aberta: false, texto: "" }; this.campo = "";
+      (this.abertas ||= []).push(n);      // quais comandas foram abertas (teste das comandas)
       this.carregandoRestante = this.carregando || 0; this.entrandoRestante = this.entrando || 0; return;
     }
     if (this.tela === "comanda") {

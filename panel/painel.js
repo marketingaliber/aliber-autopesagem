@@ -88,7 +88,7 @@ let ultimaAtividade = 0;
 const avisarAtividade = () => { const t = Date.now(); if (t - ultimaAtividade > 2000) { ultimaAtividade = t; try { A.atividade(); } catch {} } };
 for (const ev of ["keydown", "mousedown", "mousemove", "wheel"]) document.addEventListener(ev, avisarAtividade, { passive: true });
 
-async function atualizar() { try { desenhar(await A.painel()); } catch (e) { console.error(e); } }
+async function atualizar() { try { const s = await A.painel(); desenhar(s); desenharTeste(s.testeComandas); } catch (e) { console.error(e); } }
 setInterval(atualizar, 1500);
 atualizar();
 A.info().then((i) => { $("#versao").textContent = "Versão " + i.versao; });
@@ -123,6 +123,48 @@ $("#t-robo").addEventListener("click", async () => {
       <pre>${esc(r.textos.join("\n"))}</pre>`;
   } catch (e) { box.innerHTML = `<div class="faixa erro">${esc(e.message)}</div>`; }
 });
+
+/* ---------- teste das comandas (0.3.4) ---------- */
+const seg = (ms) => (ms == null ? "" : (ms / 1000).toFixed(1).replace(".", ",") + " s");
+function desenharTeste(t) {
+  const box = $("#t-comandas-res");
+  $("#t-comandas").classList.toggle("oculto", !!t?.rodando);
+  $("#t-comandas-parar").classList.toggle("oculto", !t?.rodando);
+  if (!t) return;
+  box.classList.remove("oculto");
+  const res = t.resultados || [];
+  const mud = t.mudancas || [];
+  let topo;
+  if (t.rodando) {
+    topo = `<div class="faixa" style="background:#e8f0fe">Testando a comanda <b>${esc(t.atual ?? "")}</b> — ${t.feitos} de ${t.total} feitas. Não mexa no PDV+ até o fim.</div>`;
+  } else {
+    const tudoOk = t.motivoFim === "concluído" && t.falhas === 0 && t.feitos === t.total && !mud.length;
+    topo = `<div class="faixa ${tudoOk ? "" : "erro"}" style="background:${tudoOk ? "#e3f6ee" : ""}">${tudoOk ? "✓ " : ""}Teste das comandas (${esc(hora(t.fim))}): <b>${t.ok} de ${t.total}</b> abriram certo${t.falhas ? `, <b>${t.falhas} ${t.falhas === 1 ? "falhou" : "falharam"}</b>` : ""}${t.feitos < t.total ? ` — ${esc(t.motivoFim)} (testou ${t.feitos})` : ""}.</div>`;
+  }
+  const falhas = res.filter((r) => !r.ok);
+  const lentos = res.filter((r) => r.ok && r.ms > 15000);
+  const tempos = res.filter((r) => r.ok && r.ms != null).map((r) => r.ms);
+  const media = tempos.length ? tempos.reduce((a, b) => a + b, 0) / tempos.length : null;
+  box.innerHTML = topo
+    + (mud.length ? `<div class="faixa erro">Atenção: estas comandas MUDARAM no PDV+ durante o teste (confira no PDV+): ${mud.map((m) => `<b>${m.numero}</b> (${m.antes.aberta ? "aberta" : "fechada"} → ${m.depois.aberta ? "aberta" : "fechada"}${m.antes.itens !== m.depois.itens ? ", itens mudaram" : ""})`).join(", ")}</div>` : "")
+    + (!t.rodando && !mud.length && !t.erroBanco && res.length ? `<p>Banco do PDV+ conferido: nenhuma comanda testada mudou (o teste não salvou nada).</p>` : "")
+    + (t.erroBanco ? `<p class="erro">Não consegui conferir o banco do PDV+: ${esc(t.erroBanco)}</p>` : "")
+    + (falhas.length ? `<p><b>Falharam:</b></p><ul>${falhas.map((r) => `<li>Comanda <b>${r.numero}</b>: ${esc(r.erro)}</li>`).join("")}</ul>` : "")
+    + (res.length ? `<p style="color:var(--mut)">Tempo médio para abrir e sair: ${seg(media)}. Conferidas pelo título (número do campo ilegível): ${t.peloTitulo}. ${lentos.length ? `Lentas (mais de 15 s): ${lentos.map((r) => r.numero).join(", ")}.` : ""}</p>` : "")
+    + `<div style="display:flex;flex-wrap:wrap;gap:6px">${res.map((r) => `<span class="tag" title="${esc(r.ok ? `${seg(r.ms)}${r.campo === "título" ? " · pelo título" : ""}${r.repeticoes ? ` · ${r.repeticoes} repetição(ões)` : ""}` : r.erro)}" style="background:${r.ok ? (r.campo === "título" ? "#fff4d6" : "#e3f6ee") : "#fde2e1"}">${r.numero} ${r.ok ? "✓" : "✗"}</span>`).join("")}</div>`;
+}
+$("#t-comandas").addEventListener("click", async () => {
+  if (!confirm("O teste abre cada comanda do PDV+ e sai SEM salvar (não lança nada).\n\nLeva uns 6 a 8 minutos. Durante o teste não mexa no PDV+ nem no quiosque; os pedidos do quiosque esperam.\n\nComeçar?")) return;
+  try {
+    let r = await A.testarComandas(false);
+    if (r.confirmar) {
+      if (!confirm(`Há ${r.abertas.length} comanda(s) ABERTA(S) no PDV+ agora: ${r.abertas.join(", ")}.\n\nO teste também abre essas e sai sem salvar (não mexe nos itens). O ideal é fazer com o restaurante fechado.\n\nContinuar mesmo assim?`)) return;
+      r = await A.testarComandas(true);
+    }
+  } catch (e) { alert(e.message); }
+  atualizar();
+});
+$("#t-comandas-parar").addEventListener("click", () => agir(() => A.pararTesteComandas()));
 
 /* ---------- técnico ---------- */
 const CAMPOS = [
