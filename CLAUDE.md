@@ -375,6 +375,21 @@ não programa: explique em português simples, com passo a passo, e entregue sem
     sozinhos quando o PDV+ abre); Autopesagem abre com o Windows (HKCU Run) e o PDV+ não; pendentes sem ninguém
     resolver (16 no dia 16/12); prato posto de volta depois da comanda vira pendente.
 
+- 0.3.5 (17/12, Galpão: o cliente criou usuários no PDV+ — Geilson, Julia, Luyla):
+  - Depois do Salvar o PDV+ 20.6.0 abre "Selecione o atendente" (nome em cima, usuário embaixo, CANCELAR). A comanda
+    AINDA NÃO foi salva: escolher o nome salva e volta para a lista (sem outro passo); CANCELAR volta para a comanda.
+    Na 0.3.4 o robô via "Comanda 21" atrás (escurecida, sem o botão Salvar legível), esperou 8 s e deixou em dúvida.
+  - `reconhecer` → tela "atendente" ("Selecione o atendente", ou "atendente" + CANCELAR sem CONFIRMAR) antes da
+    quantidade. `atendenteNoDialogo(tela, nome)`: linhas entre o título e o CANCELAR (sem a inicial da bolinha),
+    nome com 1 letra trocada a cada 6 aceito, nome + usuário iguais = 1 linha (40 px); 2 linhas = ambíguo.
+    `escolherAtendente` (depois do Salvar e do "salvar de novo"): clica no nome; lista em 2 s = ok; diálogo ainda
+    lá = clique perdido, clica de novo (1x); outra tela = espera a lista 6 s, senão dúvida. Nome não achado (relê
+    em 2x antes), vazio ou repetido = CANCELAR + sair sem salvar (`cancelarAtendente`: nada lançado + robô pausa).
+    `descartar`/`irParaLista` cancelam o diálogo (PDV+ largado nele = CANCELAR + descartar).
+  - Config `robo.atendente` (padrão "Geilson"; Técnico > PDV+ > "Atendente do robô"; executor recebe função, muda
+    sem reabrir). Trilha: `atendente` (nome, achado, nomes da lista), `atendente-2x`, `atendente-ok`.
+  - PdvFalso `atendentes` (+ `atendenteOcr`, `atendentePerdeClique`); backtest `pedeAtendente` (30%).
+
 ## Testes
 - `node testes/rodar.js` (fluxo, fila, robô, balança, leitor; banco real com `BANCO_PDV=/caminho/navi_db.db`).
 - `node testes/backtest.js` (padrão 1500 quiosque + 300 robô + 100 ponta a ponta, ~70 s; `--rapido`;

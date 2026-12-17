@@ -63,7 +63,7 @@ export class PdvFalso {
       else L.push(linha("Identificador", 54, 120));
       L.push(linha("Buscar", 1192, 120));
     }
-    const naComanda = ["comanda", "quantidade", "descartar"].includes(this.tela) || (this.tela === "aviso" && this.anterior === "comanda");
+    const naComanda = ["comanda", "quantidade", "descartar", "atendente"].includes(this.tela) || (this.tela === "aviso" && this.anterior === "comanda");
     if (naComanda) {
       // umTituloSome: o "1" do título também some (PDV+ 20.6.0?) = só "Comanda"; aparece com a foto em 3x
       titulo(this.umTituloSome && this.numero === 1 && !((escala || 1.5) >= 3) ? "Comanda" : `Comanda ${this.numero}`);
@@ -85,7 +85,18 @@ export class PdvFalso {
         const total = [...(this.salvos[this.numero] || []), ...this.itens].reduce((x, i) => x + this.precoDe(i.nome) * i.qtd, 0);
         L.push(linha("Subtotal", 746, 600)); L.push(linha("Total", 746, 640)); L.push(linha("R$ " + total.toFixed(2).replace(".", ","), 1150, 640));
       }
-      L.push(linha("CTRL+S - Salvar", 802, 676));
+      // com o diálogo do atendente a tela de trás fica escura: o OCR não lê o botão Salvar (trilha de 17/12)
+      if (this.tela !== "atendente") L.push(linha("CTRL+S - Salvar", 802, 676));
+    }
+    if (this.tela === "atendente") {
+      L.push(linha("Selecione o atendente", 470, 238));
+      for (const [i, n] of this.atendentes.entries()) {
+        const y = 290 + 54 * i;
+        L.push(linha(n[0].toUpperCase(), 505, y + 8));                       // inicial na bolinha
+        L.push(linha(this.atendenteOcr?.[n] ?? n, 540, y));                  // nome (o OCR pode trocar letra)
+        L.push(linha(n, 540, y + 18));                                        // usuário
+      }
+      L.push(linha("CANCELAR", 800, 450));
     }
     if (this.tela === "quantidade") {
       L.push(linha("Quantidade", 612, 222));
@@ -160,7 +171,7 @@ export class PdvFalso {
       this.carregandoRestante = this.carregando || 0; this.entrandoRestante = this.entrando || 0; return;
     }
     if (this.tela === "comanda") {
-      if (k === "ctrl+s") { (this.salvos[this.numero] ||= []).push(...this.itens); this.itens = []; this.tela = "lista"; this.foco = null; return; }
+      if (k === "ctrl+s") { this.salvar(); return; }
       if (k === "enter" && this.busca.aberta && this.foco === "busca") {
         const p = this.achar(this.busca.texto);
         if (p === "etiquetadora") return this.aviso("Balança etiquetadora não habilitada nas configurações.");
@@ -201,6 +212,16 @@ export class PdvFalso {
       return;
     }
     if (this.tela === "aviso") { if (perto(x, y, 754, 436, 25)) this.tela = this.anterior; return; }
+    if (this.tela === "atendente") {
+      if (perto(x, y, 830, 456, 40)) { this.log.push("atendente cancelar"); this.tela = "comanda"; return; }        // CANCELAR
+      for (const [i, n] of this.atendentes.entries()) {
+        if (x > 470 && x < 900 && y > 280 + 54 * i && y < 280 + 54 * i + 50) {
+          if (this.atendentePerdeClique > 0) { this.atendentePerdeClique--; return; }
+          this.log.push("atendente " + n); this.atendenteUsado = n; this.gravar(); return;
+        }
+      }
+      return;
+    }
     if (this.tela === "inicio" && (perto(x, y, 393, 386, 30) || perto(x, y, 393, 420, 40))) { this.tela = "lista"; return; }
     if (this.tela === "lista" && y > 95 && y < 152 && x < 1100) { this.foco = "id"; return; }
     if (this.tela === "descartar" && perto(x, y, 950, 694, 70)) { this.itens = []; this.tela = "lista"; this.foco = null; return; }
@@ -210,9 +231,13 @@ export class PdvFalso {
       if (this.busca.aberta && y > 100 && y < 130 && x > 60 && x < 700) { this.foco = "busca"; return; }
       if (perto(x, y, 92, 170, 25)) { this.categoria = "Todos"; return; }
       for (const c of this.cartoes()) if (x >= c.x - 10 && x <= c.x + c.nome.length * 9 + 10 && y > 245 && y < 300) { this.log.push("cartao " + c.nome); this.escolher(c); return; }
-      if (y > 660 && y < 692 && x > 790 && x < 960) { this.log.push("botao salvar"); (this.salvos[this.numero] ||= []).push(...this.itens); this.itens = []; this.tela = "lista"; this.foco = null; return; }   // botão "CTRL+S - Salvar"
+      if (y > 660 && y < 692 && x > 790 && x < 960) { this.log.push("botao salvar"); this.salvar(); return; }   // botão "CTRL+S - Salvar"
     }
   }
+
+  /** Salvar: com usuários no PDV+ (Galpão 17/12) pergunta o atendente antes de gravar. */
+  salvar() { if (this.atendentes?.length) { this.tela = "atendente"; return; } this.gravar(); }
+  gravar() { (this.salvos[this.numero] ||= []).push(...this.itens); this.itens = []; this.tela = "lista"; this.foco = null; }
 
   /** Ajudante falso com a mesma interface do AjudanteTela. */
   ajudante() {

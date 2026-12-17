@@ -168,7 +168,7 @@ $("#t-comandas-parar").addEventListener("click", () => agir(() => A.pararTesteCo
 
 /* ---------- técnico ---------- */
 const CAMPOS = [
-  ["c-pastaPdv", "pastaPdv"], ["c-produtoKg", "produtoKg"], ["c-mostrarValor", "mostrarValor", "bool"], ["c-robo", "robo.modo"], ["c-r-durante", "robo.quiosqueDurante"],
+  ["c-pastaPdv", "pastaPdv"], ["c-produtoKg", "produtoKg"], ["c-mostrarValor", "mostrarValor", "bool"], ["c-robo", "robo.modo"], ["c-r-durante", "robo.quiosqueDurante"], ["c-r-atendente", "robo.atendente"],
   ["c-b-origem", "balanca.origem"], ["c-b-porta", "balanca.porta"], ["c-b-baud", "balanca.baud", "num"],
   ["c-p-minimoGramas", "prato.minimoGramas", "num"], ["c-p-taraGramas", "prato.taraGramas", "num"],
   ["c-p-estabilidadeMs", "prato.estabilidadeMs", "num"], ["c-p-toleranciaGramas", "prato.toleranciaGramas", "num"],

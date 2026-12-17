@@ -20,7 +20,8 @@ export const PADRAO = {
   leitor: { modo: "teclado", porta: "COM3", baud: 9600, segurarBipadas: true },
   // processos: processo do PDV+ (pdv_mais.exe); quiosqueDurante: "fundo" (0.3.2: quiosque continua funcionando
   // por cima e o robô lança por baixo; "vidro" das versões antigas = fundo), "aguarde" (tela Aguarde) ou "esconder"
-  robo: { modo: "simulacao", processos: "pdv_mais", quiosqueDurante: "fundo" },
+  // atendente: nome que o robô escolhe quando o PDV+ pergunta "Selecione o atendente" ao salvar (Galpão 17/12)
+  robo: { modo: "simulacao", processos: "pdv_mais", quiosqueDurante: "fundo", atendente: "Geilson" },
 };
 
 export function iniciar(p) { pasta = p; fs.mkdirSync(pasta, { recursive: true }); }

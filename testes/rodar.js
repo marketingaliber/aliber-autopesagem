@@ -10,7 +10,7 @@ import { Fila } from "../core/fila.js";
 import { Robo, ErroRobo, confere, esperado, conferenciaPdv, executorSimulado } from "../core/robo.js";
 import { MontadorTeclado, separarCodigos } from "../core/leitor.js";
 import { lerCatalogo, itensDaComanda, tipoImagem } from "../core/pdv.js";
-import { executorTelaPdv, reconhecer, termoBusca, passosDoPedido, botoesQuantidade, normalizarOcr, numeroNoCampo, textoDoCampo, totalDaTela, termoInteiro, cartaoDoProduto, AjudanteTela } from "../core/telapdv.js";
+import { executorTelaPdv, reconhecer, termoBusca, passosDoPedido, botoesQuantidade, normalizarOcr, numeroNoCampo, textoDoCampo, totalDaTela, termoInteiro, cartaoDoProduto, atendenteNoDialogo, AjudanteTela } from "../core/telapdv.js";
 import { PdvFalso } from "./pdvfalso.js";
 import { gerarRelatorio } from "../core/relatorio.js";
 import { Servico, ganchoDeveLigar } from "../core/servico.js";
@@ -1311,6 +1311,97 @@ teste("Teste das comandas no serviço: robô espera, banco conferido, para se o 
     ({ srv } = montarSrv({ modo: "simulacao" }));
     await assert.rejects(() => srv.iniciarTesteComandas(), /SIMULAÇÃO/);
   });
+});
+
+/* ---------------- "Selecione o atendente" (Galpão 17/12) ---------------- */
+// palavras na posição da foto de 17/12 (janela 1600 x 829)
+const pal = (t, x, y, h = 16) => { let cx = x; return t.split(" ").map((w) => { const p = { t: w, x: cx, y, w: w.length * 9, h }; cx += w.length * 9 + 6; return p; }); };
+const lin = (t, x, y) => ({ t, p: pal(t, x, y) });
+function telaAtendente17() {
+  return { janela: { x: 0, y: 0, w: 1600, h: 829, escala: 1 }, linhas: [
+    lin("Comanda 21", 72, 20), lin("Itens vendidos", 914, 30), lin("ALMOÇO DIA DE SEMANA", 914, 60), lin("RS 5,00 UN", 66, 290),
+    lin("ALMOÇO DIA DE", 393, 248), lin("G", 538, 268), lin("Selecione o atendente", 574, 280), lin("G", 604, 346),
+    lin("Geilson", 642, 338), lin("Geilson", 642, 359), lin("J", 606, 410), lin("Julia", 642, 402), lin("Julia", 642, 423),
+    lin("E", 546, 408), lin("L", 605, 474), lin("Luyla", 642, 466), lin("Luyla", 642, 487), lin("CANCELAR", 957, 546),
+    lin("RS25", 603, 589), lin("RS 25,00 UN", 580, 610), lin("Subtotal", 914, 663), lin("Total RS 32,32", 914, 726),
+  ] };
+}
+
+teste("Atendente: a tela da foto de 17/12 é o diálogo; acha Geilson (nome e usuário = 1 linha), Julia, Luyla", () => {
+  const t = telaAtendente17();
+  const s = reconhecer(t);
+  assert.equal(s.tela, "atendente"); assert.ok(s.cancelar);
+  let r = atendenteNoDialogo(t, "Geilson");
+  assert.deepEqual(r.nomes, ["Geilson", "Julia", "Luyla"]);
+  assert.equal(r.achado.t, "Geilson"); assert.ok(r.achado.cy > 340 && r.achado.cy < 350, "clica na 1ª linha (nome)"); assert.equal(r.ambiguo, false);
+  assert.equal(atendenteNoDialogo(t, "geilson").achado.t, "Geilson", "maiúscula/minúscula");
+  assert.equal(atendenteNoDialogo(t, "Julia").achado.cy, 410);
+  // OCR troca 1 letra: "Geilsom" ainda é o Geilson; "Gei" não
+  t.linhas[8] = lin("Geilsom", 642, 338); t.linhas[9] = lin("Geilsom", 642, 359);
+  assert.equal(atendenteNoDialogo(t, "Geilson").achado.t, "Geilsom");
+  assert.equal(atendenteNoDialogo(t, "Gei").achado, null);
+  assert.equal(atendenteNoDialogo(t, "Maria").achado, null);
+  // o diálogo da quantidade (CANCELAR + CONFIRMAR) continua sendo quantidade
+  assert.equal(reconhecer({ linhas: [lin("Quantidade", 600, 200), lin("CANCELAR CONFIRMAR", 650, 590)] }).tela, "quantidade");
+});
+
+function pdvComAtendentes(extra = {}) {
+  const pdv = galpao(new PdvFalso({ produtos: [...PRODUTOS, AGUA], comandas: [21, 53], ...extra }));
+  pdv.atendentes = ["Geilson", "Julia", "Luyla"];
+  return pdv;
+}
+
+teste("Atendente: depois do Salvar escolhe o Geilson e o PDV+ salva (Galpão 17/12: antes ficava em dúvida)", async () => {
+  const pdv = pdvComAtendentes();
+  const ex = executorTelaPdv({ ajudante: pdv.ajudante(), fator: 0.01, atendente: () => "Geilson" });
+  await comTempoReal(() => ex.lancar(tresAguas(21)));
+  assert.deepEqual(pdv.salvos, { 21: aguas(3) }); assert.equal(pdv.atendenteUsado, "Geilson"); assert.equal(pdv.tela, "lista");
+  assert.ok(ex.ultimaTrilha().some((p) => p.passo === "atendente-ok"));
+  // nome lido com 1 letra trocada e 1º clique perdido: escolhe de novo, salva 1 vez só
+  const p2 = pdvComAtendentes(); p2.atendenteOcr = { Geilson: "Geilsom" }; p2.atendentePerdeClique = 1;
+  const e2 = executorTelaPdv({ ajudante: p2.ajudante(), fator: 0.01, atendente: "Geilson" });
+  await comTempoReal(() => e2.lancar(tresAguas(53)));
+  assert.deepEqual(p2.salvos, { 53: aguas(3) }); assert.equal(p2.atendenteUsado, "Geilson");
+});
+
+teste("Atendente: nome que não está na lista, vazio ou repetido = CANCELAR, sai sem salvar, nada lançado (robô pausa)", async () => {
+  for (const [nome, lista, msg] of [["Maria", null, /não achei "Maria" na lista \(Geilson, Julia, Luyla\)/], ["", null, /nenhum está configurado/], ["Julia", ["Geilson", "Julia", "Julia"], /mais de uma vez/]]) {
+    const pdv = pdvComAtendentes();
+    if (lista) pdv.atendentes = lista;
+    const ex = executorTelaPdv({ ajudante: pdv.ajudante(), fator: 0.01, atendente: () => nome });
+    const e = await comTempoReal(() => ex.lancar(tresAguas(21)).then(() => null, (x) => x));
+    assert.ok(e instanceof ErroRobo, nome); assert.match(e.message, msg); assert.match(e.message, /Nada foi lançado/);
+    assert.equal(e.nadaLancado, true); assert.equal(e.pausar, true);
+    assert.deepEqual(pdv.salvos, {}); assert.equal(pdv.tela, "lista"); assert.ok(pdv.log.includes("atendente cancelar"));
+  }
+  // sem usuários no PDV+ (outros clientes): não aparece diálogo e nada muda
+  const pdv = galpao(new PdvFalso({ produtos: [...PRODUTOS, AGUA], comandas: [21] }));
+  const ex = executorTelaPdv({ ajudante: pdv.ajudante(), fator: 0.01, atendente: () => "" });
+  await comTempoReal(() => ex.lancar(tresAguas(21)));
+  assert.deepEqual(pdv.salvos, { 21: aguas(3) });
+});
+
+teste("Atendente: PDV+ largado no diálogo (dúvida de 17/12) = cancela e sai sem salvar antes do próximo lançamento", async () => {
+  const pdv = pdvComAtendentes();
+  pdv.tela = "atendente"; pdv.numero = 21; pdv.itens = [{ nome: "LIXO NÃO SALVO", qtd: 1 }];
+  const ex = executorTelaPdv({ ajudante: pdv.ajudante(), fator: 0.01, atendente: () => "Geilson" });
+  await comTempoReal(() => ex.lancar(tresAguas(53)));
+  assert.deepEqual(pdv.salvos, { 53: aguas(3) }, "o lixo da 21 não foi salvo");
+  assert.ok(ex.ultimaTrilha().some((p) => p.passo === "recuperando" && /atendente/.test(p.de)));
+});
+
+teste("Atendente + manias do Galpão + cliques perdidos (sementes): salva 1 vez na comanda certa ou não salva", async () => {
+  let ok = 0;
+  for (let s = 1; s <= 40; s++) {
+    const pdv = pdvComAtendentes({ semente: s });
+    pdv.perdeClique = 0.15;
+    const ex = executorTelaPdv({ ajudante: pdv.ajudante(), fator: 0.01, atendente: () => "Geilson" });
+    const e = await comTempoReal(() => ex.lancar(tresAguas(21)).then(() => null, (x) => x));
+    for (const [k, v] of Object.entries(pdv.salvos)) { assert.equal(k, "21", `semente ${s}`); assert.deepEqual(v, aguas(3), `semente ${s}: salvou 1 vez só`); }
+    if (!e) { ok++; assert.equal(pdv.atendenteUsado, "Geilson"); }
+    else if (e.nadaLancado) assert.deepEqual(pdv.salvos, {}, `semente ${s}: ${e.message}`);
+  }
+  assert.ok(ok >= 30, `lançou ${ok}/40`);
 });
 
 /* ---------------- banco real (só se o backup estiver na máquina) ---------------- */

@@ -306,6 +306,8 @@ function pdvComManias(S, semente, comandas, { leve = false } = {}) {
   liga("sobraNoCampo", 0.15, () => { pdv.campo = S.pick(["7894900530001", "8", "1", "0001", "78949"]); });
   // Galpão 16/12: o número do campo sai como letras ("53|" = "sal") e nada em 3x
   liga("campoIlegivel", 0.25, () => { pdv.campoIlegivel = true; });
+  // Galpão 17/12: o PDV+ pergunta "Selecione o atendente" no Salvar (nome lido com letra trocada às vezes)
+  liga("pedeAtendente", 0.3, () => { pdv.atendentes = ["Julia", "Geilson", "Luyla"]; if (S.chance(0.3)) pdv.atendenteOcr = { Geilson: "Geilsom" }; if (S.chance(0.2)) pdv.atendentePerdeClique = 1; });
   if (!leve) {
     liga("perdeTecla", 0.3, () => { pdv.perdeTecla = S.pick([0.01, 0.03, 0.06]); });
     liga("perdeClique", 0.3, () => { pdv.perdeClique = S.pick([0.01, 0.03, 0.06]); });
@@ -353,7 +355,7 @@ async function rodarFila({ fila, pdv, aj, registrar = () => {} }) {
   const nowAntes = Date.now;
   Date.now = () => DateNowReal() + deslocamento;
   const conf = conferenciaFalsa(pdv);
-  const ex = executorTelaPdv({ ajudante: aj, fator: 0.01, registrar });
+  const ex = executorTelaPdv({ ajudante: aj, fator: 0.01, registrar, atendente: () => "Geilson" });
   const robo = new Robo({ fila, executor: ex, conferencia: conf, registrar });
   const trilhas = new Map();
   const lancar0 = ex.lancar.bind(ex);

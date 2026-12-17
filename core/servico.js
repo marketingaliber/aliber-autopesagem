@@ -68,7 +68,7 @@ export class Servico extends EventEmitter {
         if (j.evento === "cortada") { dados.registrar("bipada-cortada", { texto: j.texto }); this.fluxo.avisar("Bipe de novo", "Não deu para ler o código inteiro."); }
       };
       this.ajudante.aoPronto = () => { this.ganchoAtivo = false; this.enviarGancho().catch(() => {}); };
-      return { executor: executorTelaPdv({ ajudante: this.ajudante, registrar: (ev, d) => dados.registrar(ev, d), pastaDiag: path.join(this.pasta, "diagnostico") }), conferencia: conferenciaPdv(() => this.cfg.pastaPdv) };
+      return { executor: executorTelaPdv({ ajudante: this.ajudante, registrar: (ev, d) => dados.registrar(ev, d), pastaDiag: path.join(this.pasta, "diagnostico"), atendente: () => this.cfg.robo.atendente }), conferencia: conferenciaPdv(() => this.cfg.pastaPdv) };
     }
     return { executor: executorSimulado(), conferencia: conferenciaSimulada };
   }

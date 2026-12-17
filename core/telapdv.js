@@ -150,6 +150,44 @@ export function termoInteiro(lido, alvo) {
   return false;
 }
 
+/** Distância de edição (OCR troca/perde 1 letra num nome). */
+function distancia(a, b) {
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  return d[a.length][b.length];
+}
+
+/**
+ * Diálogo "Selecione o atendente" (PDV+ 20.6.0, Galpão 17/12): cada linha da lista tem a bolinha com a inicial, o
+ * NOME e embaixo o usuário (no Galpão os dois iguais: "Geilson / Geilson"). Devolve os nomes vistos e onde clicar
+ * no atendente `nome` (aceita 1 letra trocada pelo OCR a cada 6). Duas LINHAS diferentes com o nome = ambíguo.
+ */
+export function atendenteNoDialogo(tela, nome) {
+  const s = tela.tela?.tela === "atendente" ? tela.tela : reconhecer(tela);
+  const j = tela.janela || { x: 0, y: 0, escala: 1 }, e = j.escala || 1;
+  const topo = s.titulo ? s.titulo.cy + 12 * e : -Infinity;
+  const fundo = s.cancelar ? s.cancelar.cy - 12 * e : (s.titulo ? s.titulo.cy + 420 * e : Infinity);
+  const esq = s.titulo ? s.titulo.x - 60 * e : -Infinity, dir = s.cancelar ? s.cancelar.x + s.cancelar.w + 60 * e : Infinity;
+  const linhas = [];
+  for (const l of tela.linhas || []) {
+    // sem a inicial da bolinha ("G") e sem palavras fora do quadro
+    const ps = (l.p || []).filter((p) => String(p.t).trim().length > 1 && p.x >= esq && p.x <= dir && p.y + p.h / 2 > topo && p.y + p.h / 2 < fundo);
+    if (!ps.length) continue;
+    const a = ps[0], b = ps[ps.length - 1];
+    linhas.push({ t: ps.map((p) => p.t).join(" "), x: a.x, y: Math.min(...ps.map((p) => p.y)), w: b.x + b.w - a.x, h: Math.max(...ps.map((p) => p.h)), cx: Math.round(a.x + (b.x + b.w - a.x) / 2), cy: Math.round(Math.min(...ps.map((p) => p.y + p.h / 2))) });
+  }
+  const nomes = [...new Set(linhas.map((l) => l.t))];
+  const alvo = norm(nome || "");
+  if (!alvo) return { nomes, achado: null, ambiguo: false };
+  const tolera = Math.floor(alvo.length / 6);
+  const bate = linhas.filter((l) => { const n = norm(l.t); return n === alvo || (tolera && Math.abs(n.length - alvo.length) <= tolera && distancia(n, alvo) <= tolera); }).sort((a, b) => a.cy - b.cy);
+  // nome e usuário iguais na MESMA linha da lista (~21 px) contam 1 vez; linhas da lista ficam a ~64 px
+  const grupos = [];
+  for (const l of bate) if (!grupos.length || l.cy - grupos[grupos.length - 1][0].cy > 40 * e) grupos.push([l]); else grupos[grupos.length - 1].push(l);
+  return { nomes, achado: grupos.length === 1 ? grupos[0][0] : null, ambiguo: grupos.length > 1 };
+}
+
 /** Números que o OCR pode não enxergar no campo: só traços finos ("1", "11"...). Ver abrirComanda. */
 export const numeroFino = (numero) => /^1+$/.test(String(numero));
 
@@ -164,6 +202,10 @@ export function reconhecer(tela) {
   if (tem("Mais de um produto")) return { tela: "aviso", aviso: "varios-produtos" };
   if (tem("Balança etiquetadora")) return { tela: "aviso", aviso: "etiquetadora" };
   if (tem("Descartar e sair")) return { tela: "descartar" };
+  // Galpão 17/12: o cliente criou usuários e o PDV+ pergunta "Selecione o atendente" depois do Salvar (a comanda
+  // AINDA NÃO foi salva; escolher o nome salva, CANCELAR volta para a comanda)
+  const selAtendente = tem("Selecione o atendente") || (tem("atendente") && tem("Selecione"));
+  if (selAtendente || (tem("atendente") && tem("CANCELAR") && !tem("CONFIRMAR"))) return { tela: "atendente", titulo: selAtendente || tem("atendente"), cancelar: tem("CANCELAR") };
   if ((tem("Quantidade") || tem("CANCELAR")) && tem("CONFIRMAR")) return { tela: "quantidade" };
   // botão "CTRL+S - Salvar" só existe dentro da comanda
   const salvar = !!(tem("CTRL+S") || tem("Salvar"));
@@ -301,8 +343,9 @@ export function passosDoPedido(pedido) {
 }
 
 /* ---------------- a receita ---------------- */
-export function executorTelaPdv({ ajudante = new AjudanteTela(), registrar = () => {}, fator = 1, pastaDiag = null } = {}) {
+export function executorTelaPdv({ ajudante = new AjudanteTela(), registrar = () => {}, fator = 1, pastaDiag = null, atendente = () => "" } = {}) {
   const aj = ajudante;
+  const nomeAtendente = () => String((typeof atendente === "function" ? atendente() : atendente) || "").trim();
   const pausa = (ms) => espera(ms * fator);   // fator < 1 só nos testes
   // TRILHA: passo a passo do lançamento atual (o que o robô fez e o que viu), para o relatório do suporte
   let trilha = [];
@@ -408,6 +451,8 @@ export function executorTelaPdv({ ajudante = new AjudanteTela(), registrar = () 
           await clicar(c.cx, c.cy); await pausa(500); continue;
         }
         if (s.tela === "descartar") { const b = acharTexto(t, "Descartar e sair"); await clicar(b.cx, b.cy); await pausa(800); continue; }
+        // "Selecione o atendente": CANCELAR volta para a comanda SEM salvar
+        if (s.tela === "atendente") { if (!s.cancelar) return false; await clicar(s.cancelar.cx, s.cancelar.cy); await pausa(500); continue; }
         if (s.tela === "comanda") {
           const e = t.janela.escala || 1;
           await clicar(s.titulo.x - 45 * e, s.titulo.cy);   // seta voltar, à esquerda do título
@@ -418,6 +463,53 @@ export function executorTelaPdv({ ajudante = new AjudanteTela(), registrar = () 
       }
       return (await ler()).tela.tela === "lista";
     } catch { return false; }
+  }
+
+  /**
+   * "Selecione o atendente" depois do Salvar (Galpão 17/12): clica no atendente configurado (Técnico > Robô;
+   * padrão "Geilson") e o PDV+ salva e volta para a lista. Com o diálogo na tela NADA foi salvo ainda: nome que
+   * não está na lista, dois iguais ou clique que não pega (2x) = CANCELAR + sair sem salvar (nada lançado).
+   * Devolve a tela da lista (ou null se o PDV+ foi para outra tela depois do clique: aí fica em dúvida).
+   */
+  async function escolherAtendente(t, numero) {
+    const nome = nomeAtendente();
+    let reler = true;
+    for (let tentativa = 0; tentativa < 2; tentativa++) {
+      const r = atendenteNoDialogo(t, nome);
+      anotar("atendente", { nome, achado: r.achado?.t ?? null, nomes: r.nomes.join(", ").slice(0, 120), tentativa });
+      if (!r.achado) {
+        // pode ser uma leitura parcial: relê 1 vez em 2x antes de desistir
+        if (reler) {
+          reler = false;
+          const t2 = await aj.cmd({ cmd: "ocr", escala: 2 }).catch(() => null);
+          if (t2 && t2.ok) { normalizarOcr(t2); t2.tela = reconhecer(t2); anotar("atendente-2x", { nomes: atendenteNoDialogo(t2, nome).nomes.join(", ").slice(0, 120) }); if (t2.tela.tela === "atendente") { t = t2; tentativa--; continue; } }
+        }
+        const msg = !nome ? `O PDV+ pediu o atendente (${r.nomes.join(", ") || "lista não lida"}) e nenhum está configurado em Técnico > Robô.`
+          : r.ambiguo ? `O PDV+ pediu o atendente e "${nome}" aparece mais de uma vez na lista (${r.nomes.join(", ")}).`
+          : `O PDV+ pediu o atendente e não achei "${nome}" na lista (${r.nomes.join(", ") || "lista não lida"}). Confira o nome em Técnico > Robô.`;
+        throw await cancelarAtendente(msg);
+      }
+      await clicar(r.achado.cx, r.achado.cy);
+      await pausa(200);
+      // escolher salva e volta para a lista (pode passar pela comanda um instante)
+      let d = await esperarTela((x) => x.tela.tela === "lista", 2000, 150);
+      if (d) { anotar("atendente-ok", { nome: r.achado.t }); return d; }
+      t = await ler();
+      if (t.tela.tela === "atendente") continue;   // diálogo ainda na tela: o clique se perdeu (nada salvo); mais 1 vez
+      d = await esperarTela((x) => x.tela.tela === "lista", 6000, 150);
+      if (d) { anotar("atendente-ok", { nome: r.achado.t }); return d; }
+      return null;   // outra tela depois do clique: não dá para saber se salvou (dúvida)
+    }
+    throw await cancelarAtendente(`O PDV+ pediu o atendente e o clique em "${nome}" não pegou.`);
+  }
+
+  /** CANCELAR no diálogo do atendente e sai da comanda sem salvar: devolve o erro para lançar. */
+  async function cancelarAtendente(msg) {
+    anotar("falhou", { msg });
+    await fotografar("atendente");
+    const limpo = await descartar();
+    return limpo ? new ErroRobo(msg + " Nada foi lançado.", { nadaLancado: true, pausar: true })
+      : new ErroRobo(msg + " Não consegui sair da comanda sem salvar: confira o PDV+.", { nadaLancado: false, pausar: true });
   }
 
   async function falharAntesDeSalvar(msg) {
@@ -436,7 +528,7 @@ export function executorTelaPdv({ ajudante = new AjudanteTela(), registrar = () 
       t = await esperarTela((x) => x.tela.tela === "lista", 5000) || await ler();
       if (t.tela.tela !== "lista") { await clicar(t.tela.atalho?.cx ?? 0, t.tela.atalho?.cy ?? 0); t = await esperarTela((x) => x.tela.tela === "lista", 4000) || t; }
     }
-    if (["aviso", "comanda", "quantidade", "descartar"].includes(t.tela.tela)) {
+    if (["aviso", "comanda", "quantidade", "descartar", "atendente"].includes(t.tela.tela)) {
       // PDV+ deste computador é só do robô: aviso aberto, comanda aberta (ex.: bipada que caiu no PDV+) ou
       // teclado de quantidade = fecha tudo SEM salvar e volta para Comandas
       anotar("recuperando", { de: t.tela.tela + (t.tela.numero ? " " + t.tela.numero : "") });
@@ -971,7 +1063,8 @@ export function executorTelaPdv({ ajudante = new AjudanteTela(), registrar = () 
         else { anotar("salvar", { como: "ctrl+s" }); await teclas("ctrl+s"); }
       }
       await pausa(200);
-      t = await esperarTela((x) => x.tela.tela === "lista", 8000, 150);
+      t = await esperarTela((x) => x.tela.tela === "lista" || x.tela.tela === "atendente", 8000, 150);
+      if (t && t.tela.tela === "atendente") t = await escolherAtendente(t, numero);
       if (!t) {
         // salvar leva ≤ 1 s (trilhas de 10/12). Ainda na MESMA comanda 8 s depois, com o botão Salvar na tela e
         // sem "salvando/aguarde" = o clique se perdeu: clica de novo, uma vez. O banco confere depois (se tivesse
@@ -982,8 +1075,9 @@ export function executorTelaPdv({ ajudante = new AjudanteTela(), registrar = () 
           anotar("salvar-de-novo", {});
           await clicar(b.cx, b.cy);
           await pausa(200);
-          t = await esperarTela((x) => x.tela.tela === "lista", 8000, 150);
-        }
+          t = await esperarTela((x) => x.tela.tela === "lista" || x.tela.tela === "atendente", 8000, 150);
+          if (t && t.tela.tela === "atendente") t = await escolherAtendente(t, numero);
+        } else if (ainda.tela.tela === "atendente") t = await escolherAtendente(ainda, numero);
       }
       if (!t) throw new ErroRobo(`Apertei CTRL+S na comanda ${numero}, mas o PDV+ não voltou para a lista. Confira a comanda.`, { nadaLancado: false, pausar: true });
       registrar("robo-pdv", { comanda: numero, passos: passos.length });
