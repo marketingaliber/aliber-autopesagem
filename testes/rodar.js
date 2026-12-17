@@ -1404,6 +1404,44 @@ teste("Atendente + manias do Galpão + cliques perdidos (sementes): salva 1 vez 
   assert.ok(ok >= 30, `lançou ${ok}/40`);
 });
 
+/* ---------------- comanda 45 (Galpão 17/12): clique de verdade no segundo plano ---------------- */
+teste("Comanda 45 (17/12): campo lido '431' NÃO troca para o clique de verdade; no segundo plano ele nunca é usado", async () => {
+  // o que aconteceu: "45|" lido "431" → 2ª tentativa com clique REAL → abriu → o robô "aprendeu" o clique real → no
+  // segundo plano o quiosque está por cima e pegou os cliques da lupa e da seta → busca não abriu, não saiu (dúvida)
+  const pdv = galpao(new PdvFalso({ produtos: [...PRODUTOS, AGUA], comandas: [43, 45, 431] }));
+  pdv.campoTroca = { 5: "3" }; pdv.quiosquePorCima = true;
+  const ex = executorTelaPdv({ ajudante: pdv.ajudante(), fator: 0.01 });
+  ex.prepararTela("fundo");
+  await comTempoReal(() => ex.lancar(tresAguas(45)));
+  assert.deepEqual(pdv.salvos, { 45: aguas(3) }); assert.equal(pdv.tela, "lista");
+  assert.ok(!pdv.log.some((l) => l.startsWith("clique real no quiosque")), "nenhum clique caiu no quiosque");
+  assert.equal(ex.cliqueReal, false, "continua no clique por mensagem");
+  assert.ok(!ex.ultimaTrilha().some((p) => p.passo === "modo-clique"));
+  // de novo, em sequência (antes o modo errado ficava guardado para os próximos)
+  await comTempoReal(() => ex.lancar(tresAguas(43)));
+  assert.deepEqual(pdv.salvos, { 45: aguas(3), 43: aguas(3) });
+  // com a tela "Aguarde" (clique real permitido) e o mesmo OCR: também não troca sem prova
+  const p2 = galpao(new PdvFalso({ produtos: [...PRODUTOS, AGUA], comandas: [45] })); p2.campoTroca = { 5: "3" };
+  const e2 = executorTelaPdv({ ajudante: p2.ajudante(), fator: 0.01 }); e2.prepararTela("aguarde");
+  await comTempoReal(() => e2.lancar(tresAguas(45)));
+  assert.deepEqual(p2.salvos, { 45: aguas(3) }); assert.equal(e2.cliqueReal, false);
+});
+
+teste("Clique por mensagem que não chega: aprende o clique de verdade só quando pode (tela Aguarde) e com prova", async () => {
+  // tela Aguarde: campo vazio com mensagem, texto aparece com o clique real → aprende e lança
+  const pdv = galpao(new PdvFalso({ produtos: [...PRODUTOS, AGUA], comandas: [45] })); pdv.msgCliqueNaoChega = true;
+  const ex = executorTelaPdv({ ajudante: pdv.ajudante(), fator: 0.01 }); ex.prepararTela("aguarde");
+  await comTempoReal(() => ex.lancar(tresAguas(45)));
+  assert.deepEqual(pdv.salvos, { 45: aguas(3) }); assert.equal(ex.cliqueReal, true);
+  assert.ok(ex.ultimaTrilha().some((p) => p.passo === "modo-clique" && p.para === "real"));
+  // segundo plano no mesmo PC: o clique real é bloqueado (cairia no quiosque) → para SEM lançar; o Robo repete na tela Aguarde
+  const p2 = galpao(new PdvFalso({ produtos: [...PRODUTOS, AGUA], comandas: [45] })); p2.msgCliqueNaoChega = true; p2.quiosquePorCima = true;
+  const e2 = executorTelaPdv({ ajudante: p2.ajudante(), fator: 0.01 }); e2.prepararTela("fundo");
+  const e = await comTempoReal(() => e2.lancar(tresAguas(45)).then(() => null, (x) => x));
+  assert.ok(e instanceof ErroRobo && e.nadaLancado, e?.message); assert.deepEqual(p2.salvos, {});
+  assert.ok(!p2.log.some((l) => l.startsWith("clique real no quiosque")));
+});
+
 /* ---------------- banco real (só se o backup estiver na máquina) ---------------- */
 const BANCO = process.env.BANCO_PDV || "/home/claude/galpao_zip/ext/backup_20261208_202554.db";
 teste("Fotos do PDV+ (prod_foto): 1 por produto, só grava o que mudou, apaga as velhas, banco intacto", async () => {

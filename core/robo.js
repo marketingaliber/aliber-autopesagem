@@ -157,6 +157,7 @@ export class Robo {
       // quiosque continua funcionando (o cliente nem espera); "aguarde" = tela "Aguarde um instante" (jeito antigo)
       modo = this.executor.usaTela ? this.modoTela() : null;
       if (modo) this.registrar("robo-modo", { comanda: item.comanda, modo });
+      this.executor.prepararTela?.(modo);
       if (this.vidro && this.executor.usaTela) this.vidro.ligar(modo);
       try { await this.executor.lancar(item); } finally { if (this.vidro && this.executor.usaTela) this.vidro.desligar(modo); }
       if (modo === "aguarde") this.forcarAguarde = false;

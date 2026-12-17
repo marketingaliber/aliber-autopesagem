@@ -390,6 +390,25 @@ não programa: explique em português simples, com passo a passo, e entregue sem
     sem reabrir). Trilha: `atendente` (nome, achado, nomes da lista), `atendente-2x`, `atendente-ok`.
   - PdvFalso `atendentes` (+ `atendenteOcr`, `atendentePerdeClique`); backtest `pedeAtendente` (30%).
 
+- 0.3.6 (17/12 12h28, Galpão, COMANDA 45 em dúvida; os outros pedidos o dono lançou com "Lançar agora"):
+  - "45|" lido "431" (5 = 3, cursor = 1) → 2ª tentativa do `abrirComanda` usou o CLIQUE REAL (jeito 2) → abriu →
+    o robô "aprendeu" `modoClique = real`. No SEGUNDO PLANO o quiosque fica por cima sem `setIgnoreMouseEvents`: a
+    lupa (3x) e a seta voltar (4x) caíram no QUIOSQUE → busca não abriu, não saiu sem salvar → dúvida (foto: comanda
+    45 aberta, vazia, R$ 0,00 — nada lançado). E o clique real ficou guardado: os pedidos seguintes foram na tela
+    "Aguarde" (`cliqueReal` → `modoDurante` = aguarde).
+  - Correção: `executor.prepararTela(modo)` (Robo antes de cada lançamento e o teste das comandas): no "fundo"
+    `cliqueRealPermitido = false` e `clicar` troca real por mensagem (trilha `clique-real-bloqueado`).
+    `abrirComanda`: só passa para o próximo jeito quando o campo ficou VAZIO (texto no campo, mesmo lido errado =
+    o clique funcionou, digita de novo do mesmo jeito); só troca o clique guardado com PROVA (campo vazio com o
+    jeito antigo e texto com o novo). Busca: 3ª tentativa com o outro clique (se permitido); seta voltar no
+    `descartar` alterna o clique (se permitido).
+  - PdvFalso `quiosquePorCima` (clique real cai no quiosque enquanto `fundoAgora`), `campoTroca` (OCR troca dígito
+    no campo), `msgCliqueNaoChega`; reproduz a mensagem exata na 0.3.5. Backtest: `campoTroca`, `quiosquePorCima`,
+    Robo com `modoTela`/vidro como o Servico e VIOLAÇÃO se algum clique real cair no quiosque.
+  - Visto no mesmo relatório (sem mudança no programa): o cliente da 45 bipou "045" de novo às 12:28:10 (pedido
+    dela "sendo lançado") e um prato de 0,562 kg pesou às 12:28:13; a comanda 46 bipada às 12:28:36 fechou esse
+    prato (46 ficou com 0,562 + 0,388). Pode ser o 2º prato da 45 (comanda antes do prato não fica guardada).
+
 ## Testes
 - `node testes/rodar.js` (fluxo, fila, robô, balança, leitor; banco real com `BANCO_PDV=/caminho/navi_db.db`).
 - `node testes/backtest.js` (padrão 1500 quiosque + 300 robô + 100 ponta a ponta, ~70 s; `--rapido`;

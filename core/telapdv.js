@@ -355,6 +355,12 @@ export function executorTelaPdv({ ajudante = new AjudanteTela(), registrar = () 
   // O robô aprende qual funciona neste computador ao digitar a comanda e passa a usar esse.
   let modoClique = "msg";
   let modoTecla = "real";   // "real" = SendInput; "msg" = PostMessage na janela do Flutter
+  // Clique de VERDADE (mouse) só quando o quiosque deixa o clique passar (tela "Aguarde"/escondido). No lançamento em
+  // SEGUNDO PLANO o quiosque fica por cima e pega o clique: comanda 45 no Galpão (17/12) — o robô trocou para o
+  // clique real no meio do lançamento, a lupa e a seta voltar caíram no quiosque, a busca nunca abriu e ele não
+  // conseguiu sair da comanda (dúvida). O Robo avisa o modo antes de cada lançamento (`prepararTela`).
+  let cliqueRealPermitido = true;
+  const outroClique = (m = modoClique) => (m === "msg" ? (cliqueRealPermitido ? "real" : "msg") : "msg");
   let aoProgresso = null;   // o Robo coloca uma função aqui: andamento para a barrinha do quiosque
   const progresso = (fracao, texto) => { try { aoProgresso?.({ fracao, texto }); } catch {} };
   const anotar = (passo, extra = {}) => { trilha.push({ em: new Date().toISOString().slice(11, 23), passo, ...extra }); if (trilha.length > 200) trilha.shift(); };
@@ -412,6 +418,7 @@ export function executorTelaPdv({ ajudante = new AjudanteTela(), registrar = () 
     if (!r.ok) throw new Error(r.erro);
   };
   const clicar = async (x, y, modo = modoClique) => {
+    if (modo !== "msg" && !cliqueRealPermitido) { anotar("clique-real-bloqueado", { x: Math.round(x), y: Math.round(y) }); modo = "msg"; }
     const r = await aj.cmd({ cmd: "clicar", x: Math.round(x), y: Math.round(y), modo });
     anotar("clicar", { x: Math.round(x), y: Math.round(y), modo, alvo: r.alvo });
     if (!r.ok) throw new Error(r.erro);
@@ -455,7 +462,8 @@ export function executorTelaPdv({ ajudante = new AjudanteTela(), registrar = () 
         if (s.tela === "atendente") { if (!s.cancelar) return false; await clicar(s.cancelar.cx, s.cancelar.cy); await pausa(500); continue; }
         if (s.tela === "comanda") {
           const e = t.janela.escala || 1;
-          await clicar(s.titulo.x - 45 * e, s.titulo.cy);   // seta voltar, à esquerda do título
+          // seta voltar, à esquerda do título; não saiu = alterna o jeito de clicar (mensagem é o que passa pelo quiosque)
+          await clicar(s.titulo.x - 45 * e, s.titulo.cy, tentativa % 2 ? outroClique() : modoClique);
           await pausa(700);
           continue;
         }
@@ -625,17 +633,19 @@ export function executorTelaPdv({ ajudante = new AjudanteTela(), registrar = () 
     // Teclas de verdade primeiro (a busca de produto e o peso só funcionam com elas). "Por mensagem" é só a
     // reserva para o número da comanda e NÃO fica guardada para os próximos lançamentos.
     modoTecla = "real";
-    const jeitos = [[modoClique, "campo", "real"], [modoClique === "msg" ? "real" : "msg", "campo", "real"],
-      [modoClique, "campo", "msg"], ["msg", "rotulo", "msg"]];
+    const jeitos = [[modoClique, "campo", "real"], [outroClique(), "campo", "real"],
+      [modoClique, "campo", "msg"], ["msg", "rotulo", "msg"]].filter((x, i, a) => i === 0 || a.slice(0, i).every((y) => y.join() !== x.join()));
+    let jeito = 0;
+    const vazioCom = new Set();   // modos de clique com que o campo ficou VAZIO (nem o OCR em 3x viu nada)
     const digitos = String(numero).split("");
     const tam = String(Number(numero)).length;
     let t = tLista;
     let vistoNoCampo = null;    // o PDV+ mostrou o número certo no campo pelo menos 1 vez
     let naoEncontrada = 0;      // "Comanda não encontrada" depois de um Enter sem ver
     let lidoAntes = null;       // outro número lido no campo na tentativa anterior
-    for (let tentativa = 0; tentativa < jeitos.length; tentativa++) {
-      const ultima = tentativa === jeitos.length - 1;
-      const [modo, onde, jeitoTecla] = jeitos[tentativa];
+    for (let tentativa = 0; tentativa < 4; tentativa++) {
+      const ultima = tentativa === 3;
+      const [modo, onde, jeitoTecla] = jeitos[Math.min(jeito, jeitos.length - 1)];
       if (t.tela.tela !== "lista") t = await irParaLista();
       const e0 = t.janela.escala || 1, campoY = t.tela.campo.cy;
       // conferência lendo só a faixa do campo Identificador (rápido); o OCR da janela do PDV+ não pega outra janela
@@ -687,6 +697,9 @@ export function executorTelaPdv({ ajudante = new AjudanteTela(), registrar = () 
       const repetiu = sit === "outro" && lido && lido === lidoAntes;
       lidoAntes = sit === "outro" ? lido : null;
       const cegas = sit === "ilegivel" || (sit === "vazio" && (numeroFino(numero) || tentativa >= 2)) || (sit === "outro" && (ultima || repetiu) && mesmoTamanho());
+      // campo VAZIO = o clique ou as teclas não chegaram: a próxima tentativa usa o próximo jeito. Com texto no campo
+      // (mesmo lido errado, ex. "45|" = "431") o clique FUNCIONOU: tenta de novo do mesmo jeito.
+      if (sit === "vazio") { vazioCom.add(modo); jeito++; }
       if (sit !== "certo" && !cegas) {
         anotar("numero-nao-apareceu", { tentativa, modo, tecla: jeitoTecla, campo: sit, textos: (v.linhas || []).map((l) => l.t).join(" | ").slice(0, 120) });
         t = await ler();
@@ -706,7 +719,8 @@ export function executorTelaPdv({ ajudante = new AjudanteTela(), registrar = () 
       if (t.tela.tela === "comanda" && (t.tela.numero === numero || (t.tela.semNumero && numero === 1))) {
         comandaAberta = numero;
         t = await telaParada(t);
-        if (modo !== modoClique) { anotar("modo-clique", { de: modoClique, para: modo }); modoClique = modo; }
+        // só troca o clique guardado com PROVA: com o jeito antigo o campo ficou vazio e com este apareceu texto
+        if (modo !== modoClique && vazioCom.has(modoClique) && sit !== "vazio") { anotar("modo-clique", { de: modoClique, para: modo }); modoClique = modo; }
         if (jeitoTecla !== modoTecla) { anotar("modo-tecla", { de: modoTecla, para: jeitoTecla }); modoTecla = jeitoTecla; }
         return t;
       }
@@ -825,8 +839,10 @@ export function executorTelaPdv({ ajudante = new AjudanteTela(), registrar = () 
     for (let tentativa = 0; tentativa < 3 && !digitou; tentativa++) {
       const naBusca = naLinha(atual).map((p) => String(p.t)).join(" ");
       const aberta = naBusca.length > 0 || xNaLupa(atual);
-      if (aberta) await clicar(lupa.x + 300 * e, lupa.y);
-      else await clicar(lupa.x, lupa.y);
+      // 3ª tentativa: o outro jeito de clicar (se o quiosque deixar o clique passar)
+      const modoBusca = tentativa === 2 ? outroClique() : modoClique;
+      if (aberta) await clicar(lupa.x + 300 * e, lupa.y, modoBusca);
+      else await clicar(lupa.x, lupa.y, modoBusca);
       await pausa(180);
       const apagar = aberta ? Math.min(40, Math.max(8, naBusca.length + 4, tentativa > 0 ? passo.termo.length + 4 : 0)) : 0;
       await escrever(apagar);
@@ -937,6 +953,8 @@ export function executorTelaPdv({ ajudante = new AjudanteTela(), registrar = () 
     usaTela: true,
     /** O robô está clicando com o mouse de verdade (e não por mensagem)? Aí o quiosque tem que deixar o clique passar. */
     get cliqueReal() { return modoClique !== "msg"; },
+    /** Modo da tela neste lançamento: no "fundo" o quiosque fica por cima e o clique de verdade cairia nele. */
+    prepararTela(modo) { cliqueRealPermitido = modo !== "fundo"; },
     ultimaTrilha() { return trilha.slice(-80); },
     get aoProgresso() { return aoProgresso; },
     set aoProgresso(fn) { aoProgresso = fn; },

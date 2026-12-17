@@ -360,6 +360,7 @@ export class Servico extends EventEmitter {
         while (this.robo.ocupado) await new Promise((r) => setTimeout(r, 300));   // um lançamento que já tinha começado
         T.atual = n;
         const modo = this.modoDurante();
+        ex.prepararTela?.(modo);
         this.vidro?.ligar(modo);
         let r;
         try { r = await ex.testarComanda(n); }

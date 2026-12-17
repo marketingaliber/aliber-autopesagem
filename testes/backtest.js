@@ -306,6 +306,10 @@ function pdvComManias(S, semente, comandas, { leve = false } = {}) {
   liga("sobraNoCampo", 0.15, () => { pdv.campo = S.pick(["7894900530001", "8", "1", "0001", "78949"]); });
   // Galpão 16/12: o número do campo sai como letras ("53|" = "sal") e nada em 3x
   liga("campoIlegivel", 0.25, () => { pdv.campoIlegivel = true; });
+  // Galpão 17/12 (comanda 45): o OCR lê OUTRO dígito no campo, sempre igual ("45|" = "431")
+  liga("campoTroca", 0.15, () => { pdv.campoTroca = S.pick([{ 5: "3" }, { 8: "3" }, { 6: "5" }, { 4: "1" }]); });
+  // lançamento em segundo plano: o quiosque por cima pega o clique de verdade
+  liga("quiosquePorCima", 0.6, () => { pdv.quiosquePorCima = true; });
   // Galpão 17/12: o PDV+ pergunta "Selecione o atendente" no Salvar (nome lido com letra trocada às vezes)
   liga("pedeAtendente", 0.3, () => { pdv.atendentes = ["Julia", "Geilson", "Luyla"]; if (S.chance(0.3)) pdv.atendenteOcr = { Geilson: "Geilsom" }; if (S.chance(0.2)) pdv.atendentePerdeClique = 1; });
   if (!leve) {
@@ -356,7 +360,11 @@ async function rodarFila({ fila, pdv, aj, registrar = () => {} }) {
   Date.now = () => DateNowReal() + deslocamento;
   const conf = conferenciaFalsa(pdv);
   const ex = executorTelaPdv({ ajudante: aj, fator: 0.01, registrar, atendente: () => "Geilson" });
-  const robo = new Robo({ fila, executor: ex, conferencia: conf, registrar });
+  // segundo plano como no Servico.modoDurante: só com clique por mensagem e sem "forçar Aguarde"; o quiosque por cima
+  // pega o clique de verdade (pdv.quiosquePorCima) só enquanto o lançamento está em segundo plano
+  const vidro = { ligar: (m) => { pdv.fundoAgora = m === "fundo"; }, desligar: () => { pdv.fundoAgora = false; }, porCima() {} };
+  const robo = new Robo({ fila, executor: ex, conferencia: conf, registrar, vidro,
+    modoTela: () => (pdv.quiosquePorCima && !robo.forcarAguarde && !ex.cliqueReal ? "fundo" : "aguarde") });
   const trilhas = new Map();
   const lancar0 = ex.lancar.bind(ex);
   ex.lancar = async (pedido) => { try { return await lancar0(pedido); } finally { trilhas.set(pedido.id, [...(trilhas.get(pedido.id) || []), ex.ultimaTrilha()]); } };
@@ -384,6 +392,9 @@ function conferirPdv(fila, pdv, conf, { robo = null, rodou = true } = {}) {
   const porComanda = new Map();
   for (const i of fila.itens.filter((x) => x.status === "conferido")) porComanda.set(i.comanda, [...(porComanda.get(i.comanda) || []), ...conf.esperadoDe(i)]);
   const duvidas = new Set(fila.itens.filter((x) => x.status === "duvida").map((x) => x.comanda));
+  // comanda 45 (17/12): clique de verdade com o quiosque por cima (segundo plano) cai no quiosque — nunca pode
+  const noQuiosque = pdv.log.filter((l) => l.startsWith("clique real no quiosque")).length;
+  if (noQuiosque) v.push(`${noQuiosque} clique(s) de verdade caíram no quiosque (segundo plano)`);
   const todas = new Set([...porComanda.keys(), ...Object.keys(pdv.salvos).map(Number)]);
   for (const c of todas) {
     const salvo = (pdv.salvos[c] || []).map((x) => `${x.nome}|${r3(x.qtd)}`).sort().join(";");

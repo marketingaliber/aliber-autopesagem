@@ -37,6 +37,8 @@ export class PdvFalso {
   // (Galpão 09/12 21h: "11" + cursor lido "III"). umSozinhoSome (Galpão 10/12, PDV+ 20.6.0): um "1" SOZINHO no
   // campo (traço fino + cursor) não sai no OCR — "Identificador | Buscar"; umVisivelEm = escala em que aparece.
   textoCampo(escala) {
+    // campoTroca (Galpão 17/12): o OCR lê OUTRO dígito no campo, sempre igual ("45|" = "431": 5 = 3, cursor = 1)
+    if (this.campoTroca && this.campo) return this.campo.split("").map((c) => this.campoTroca[c] ?? c).join("") + (this.foco === "id" ? "1" : "");
     // campoIlegivel (Galpão 16/12, PDV+ 20.6.0): o número pequeno do campo sai como LETRAS ("53|" = "sal") e em 3x
     // o OCR não lê nada. Mapa: 3 = a (visto), os outros dígitos viram letras parecidas (algumas o robô decodifica
     // como OUTRO dígito: 7 = T = 1)
@@ -254,7 +256,12 @@ export class PdvFalso {
             // desembrulha = como o robo.ps1 até 09/12: 1 linha vinha como objeto e 0 linhas como null
             if (pdv.desembrulha) linhas = linhas.length === 0 ? null : linhas.length === 1 ? linhas[0] : linhas;
             return { ok: true, janela: { x: 18, y: 41, w: 1264, h: 679, escala: 1 }, linhas }; }
-          case "clicar": if (!pdv.perdeu(pdv.perdeClique)) pdv.clicar(c.x, c.y); else pdv.log.push(`perdeu clique ${c.x},${c.y}`); return { ok: true };
+          // quiosquePorCima = lançamento em segundo plano: o clique de VERDADE (mouse) cai no quiosque, não no PDV+
+          // (comanda 45, Galpão 17/12); msgCliqueNaoChega = PC onde só o clique de verdade funciona
+          case "clicar":
+            if (c.modo === "real" && pdv.quiosquePorCima && pdv.fundoAgora !== false) { pdv.log.push(`clique real no quiosque ${c.x},${c.y}`); return { ok: true, alvo: "quiosque" }; }
+            if (c.modo === "msg" && pdv.msgCliqueNaoChega) { pdv.log.push(`clique msg não chegou ${c.x},${c.y}`); return { ok: true, alvo: "FLUTTERVIEW" }; }
+            if (!pdv.perdeu(pdv.perdeClique)) pdv.clicar(c.x, c.y); else pdv.log.push(`perdeu clique ${c.x},${c.y}`); return { ok: true };
           case "cliques": for (const q of c.lista) { if (!pdv.perdeu(pdv.perdeClique)) pdv.clicar(q.x, q.y); else pdv.log.push(`perdeu clique ${q.x},${q.y}`); } return { ok: true };
           // semInput = PC onde o SendInput não chega no PDV+ (caso do PC de teste 09/12): só mensagens funcionam
           case "teclas": if (!pdv.semInput) for (const k of c.lista) { if (!pdv.perdeu(pdv.perdeTecla)) pdv.tecla(k); else pdv.log.push("perdeu tecla " + k); } return { ok: true };
