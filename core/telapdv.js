@@ -188,6 +188,23 @@ export function atendenteNoDialogo(tela, nome) {
   return { nomes, achado: grupos.length === 1 ? grupos[0][0] : null, ambiguo: grupos.length > 1 };
 }
 
+/**
+ * Aviso do PDV+ que diz que a comanda está em uso / foi mexida em OUTRO aparelho (com a base centralizada o mesmo
+ * cartão pode estar aberto no caixa ou no celular do garçom). Galpão 23/12: "deu erro no PDV+ e o robô travou"
+ * com a mesma comanda aberta em mais de um lugar — o texto exato do PDV+ ainda não foi visto, por isso o padrão é largo.
+ */
+export const avisoDeOutroAparelho = (texto) => /OUTRO (DISPOSITIVO|APARELHO|TERMINAL|COMPUTADOR|CAIXA|USUARIO|GARCOM|PDV)|OUTROS (DISPOSITIVOS|APARELHOS)|EM USO|SENDO (UTILIZAD|USAD|EDITAD|ALTERAD|ATENDID)|ABERTA EM|JA ESTA ABERTA|BLOQUEAD|FOI ALTERAD|ALTERAD[AO] POR|EM EDICAO|DESATUALIZAD|SINCRONIZ|VERSAO/.test(norm(texto));
+
+/** Texto de um aviso "Ops!" do PDV+: as linhas entre o título e o botão OK. */
+function textoDoAviso(tela, ops, ok) {
+  const e = tela.janela?.escala || 1;
+  return (tela.linhas || []).filter((l) => {
+    const p = l.p?.[0]; if (!p) return false;
+    const cy = p.y + p.h / 2;
+    return cy > ops.cy - 4 * e && cy < ok.cy - 6 * e && p.x >= ops.x - 80 * e && p.x <= ops.x + 700 * e;
+  }).map((l) => l.t).join(" ").replace(/^\s*(Ops!?|Atenç[aã]o!?)\s*/i, "").trim().slice(0, 200);
+}
+
 /** Números que o OCR pode não enxergar no campo: só traços finos ("1", "11"...). Ver abrirComanda. */
 export const numeroFino = (numero) => /^1+$/.test(String(numero));
 
@@ -201,6 +218,15 @@ export function reconhecer(tela) {
   // busca pelo NOME que acha mais de um produto ("TESTE" e "TESTE 2", PC do dono 15/12): o PDV+ pede para escolher
   if (tem("Mais de um produto")) return { tela: "aviso", aviso: "varios-produtos" };
   if (tem("Balança etiquetadora")) return { tela: "aviso", aviso: "etiquetadora" };
+  // qualquer outro aviso "Ops!"/"Atenção" com botão OK: guarda o TEXTO (vai para a trilha, o registro e o painel)
+  {
+    const ops = tem("Ops") || tem("Atenção");
+    const ok = ops ? tem("OK", { abaixo: ops.cy }) : null;
+    if (ops && ok) {
+      const texto = textoDoAviso(tela, ops, ok);
+      return { tela: "aviso", aviso: avisoDeOutroAparelho(texto) ? "outro-aparelho" : "desconhecido", texto };
+    }
+  }
   if (tem("Descartar e sair")) return { tela: "descartar" };
   // Galpão 17/12: o cliente criou usuários e o PDV+ pergunta "Selecione o atendente" depois do Salvar (a comanda
   // AINDA NÃO foi salva; escolher o nome salva, CANCELAR volta para a comanda)
@@ -511,6 +537,18 @@ export function executorTelaPdv({ ajudante = new AjudanteTela(), registrar = () 
     throw await cancelarAtendente(`O PDV+ pediu o atendente e o clique em "${nome}" não pegou.`);
   }
 
+  /**
+   * Aviso do PDV+ depois do Salvar (ex.: comanda mexida em outro aparelho). Não dá para saber pela tela se gravou:
+   * guarda o texto, fecha o aviso e para — o Robo confere no BANCO (gravou = conferido; nada gravou = sai sem
+   * salvar e tenta de novo; só uma parte = dúvida).
+   */
+  async function avisoAoSalvar(t, numero) {
+    anotar("aviso-ao-salvar", { aviso: t.tela.aviso, texto: t.tela.texto });
+    await fotografar("aviso-ao-salvar");
+    await fecharAviso(t);
+    throw new ErroRobo(`Apertei Salvar na comanda ${numero} e o PDV+ deu um aviso: "${t.tela.texto || t.tela.aviso}".`, { nadaLancado: false, causa: "pdv" });
+  }
+
   /** CANCELAR no diálogo do atendente e sai da comanda sem salvar: devolve o erro para lançar. */
   async function cancelarAtendente(msg) {
     anotar("falhou", { msg });
@@ -724,6 +762,13 @@ export function executorTelaPdv({ ajudante = new AjudanteTela(), registrar = () 
         if (jeitoTecla !== modoTecla) { anotar("modo-tecla", { de: modoTecla, para: jeitoTecla }); modoTecla = jeitoTecla; }
         return t;
       }
+      if (t.tela.tela === "aviso" && t.tela.aviso === "outro-aparelho") {
+        anotar("comanda-em-outro-aparelho", { texto: t.tela.texto });
+        await fotografar("outro-aparelho");
+        await fecharAviso(t);
+        if (!(await descartar())) throw new ErroRobo(`A comanda ${numero} está aberta em outro aparelho (o PDV+ disse: "${t.tela.texto}") e não consegui voltar para Comandas.`, { nadaLancado: true, pausar: true });
+        throw new ErroRobo(`A comanda ${numero} está aberta em outro aparelho (o PDV+ disse: "${t.tela.texto}"). Nada foi lançado: o robô tenta de novo daqui a pouco.`, { nadaLancado: true, causa: "pdv" });
+      }
       if (t.tela.tela === "aviso" && t.tela.aviso === "comanda-nao-encontrada") {
         await fecharAviso(t);
         // o número estava certo no campo e o PDV+ disse que não existe
@@ -736,7 +781,7 @@ export function executorTelaPdv({ ajudante = new AjudanteTela(), registrar = () 
       }
       if (t.tela.tela !== "lista") {
         // comanda errada (tecla perdida/dobrada), aviso ou outra tela: sai SEM salvar e tenta de novo
-        anotar("abriu-errado", { tentativa, tela: t.tela.tela + (t.tela.numero ? " " + t.tela.numero : "") + (t.tela.aviso ? " " + t.tela.aviso : "") });
+        anotar("abriu-errado", { tentativa, tela: t.tela.tela + (t.tela.numero ? " " + t.tela.numero : "") + (t.tela.aviso ? " " + t.tela.aviso : ""), ...(t.tela.texto ? { texto: t.tela.texto } : {}) });
         if (t.tela.tela === "aviso") await fecharAviso(t);
         else if (!(await descartar())) throw new ErroRobo(`Abri outra tela no lugar da comanda ${numero} e não consegui voltar para Comandas sem salvar.`, { nadaLancado: true, pausar: true });
         t = await ler();
@@ -796,7 +841,8 @@ export function executorTelaPdv({ ajudante = new AjudanteTela(), registrar = () 
           return lancarPasso(passo, numero, tc, true, conta);
         }
       }
-      return falharAntesDeSalvar(tAviso.tela.aviso === "etiquetadora" ? `O PDV+ recusou o código ${passo.termo} (etiqueta de balança).` : `O PDV+ não encontrou o produto "${passo.termo}".`);
+      return falharAntesDeSalvar(tAviso.tela.aviso === "etiquetadora" ? `O PDV+ recusou o código ${passo.termo} (etiqueta de balança).`
+        : tAviso.tela.texto ? `O PDV+ deu um aviso ao lançar "${passo.termo}": "${tAviso.tela.texto}".` : `O PDV+ não encontrou o produto "${passo.termo}".`);
     };
     const j = t.janela, e = j.escala || 1;
     const titulo = t.tela.titulo;
@@ -953,6 +999,19 @@ export function executorTelaPdv({ ajudante = new AjudanteTela(), registrar = () 
     usaTela: true,
     /** O robô está clicando com o mouse de verdade (e não por mensagem)? Aí o quiosque tem que deixar o clique passar. */
     get cliqueReal() { return modoClique !== "msg"; },
+    /** Sai do que estiver aberto SEM SALVAR e volta para a lista de Comandas. true = está na lista. */
+    async limpar() {
+      try {
+        const r = await aj.cmd({ cmd: "janela" });
+        if (!r.ok) return false;
+        await aj.cmd({ cmd: "frente" });
+        const t = await ler();
+        if (t.tela.tela === "lista") return true;
+        anotar("limpar", { de: t.tela.tela + (t.tela.aviso ? " " + t.tela.aviso : "") });
+        const ok = await descartar();
+        return ok && (await ler()).tela.tela === "lista";
+      } catch { return false; }
+    },
     /** Modo da tela neste lançamento: no "fundo" o quiosque fica por cima e o clique de verdade cairia nele. */
     prepararTela(modo) { cliqueRealPermitido = modo !== "fundo"; },
     ultimaTrilha() { return trilha.slice(-80); },
@@ -1081,8 +1140,9 @@ export function executorTelaPdv({ ajudante = new AjudanteTela(), registrar = () 
         else { anotar("salvar", { como: "ctrl+s" }); await teclas("ctrl+s"); }
       }
       await pausa(200);
-      t = await esperarTela((x) => x.tela.tela === "lista" || x.tela.tela === "atendente", 8000, 150);
+      t = await esperarTela((x) => x.tela.tela === "lista" || x.tela.tela === "atendente" || x.tela.tela === "aviso", 8000, 150);
       if (t && t.tela.tela === "atendente") t = await escolherAtendente(t, numero);
+      if (t && t.tela.tela === "aviso") await avisoAoSalvar(t, numero);
       if (!t) {
         // salvar leva ≤ 1 s (trilhas de 10/12). Ainda na MESMA comanda 8 s depois, com o botão Salvar na tela e
         // sem "salvando/aguarde" = o clique se perdeu: clica de novo, uma vez. O banco confere depois (se tivesse
@@ -1096,6 +1156,7 @@ export function executorTelaPdv({ ajudante = new AjudanteTela(), registrar = () 
           t = await esperarTela((x) => x.tela.tela === "lista" || x.tela.tela === "atendente", 8000, 150);
           if (t && t.tela.tela === "atendente") t = await escolherAtendente(t, numero);
         } else if (ainda.tela.tela === "atendente") t = await escolherAtendente(ainda, numero);
+        else if (ainda.tela.tela === "aviso") await avisoAoSalvar(ainda, numero);
       }
       if (!t) throw new ErroRobo(`Apertei CTRL+S na comanda ${numero}, mas o PDV+ não voltou para a lista. Confira a comanda.`, { nadaLancado: false, pausar: true });
       registrar("robo-pdv", { comanda: numero, passos: passos.length });

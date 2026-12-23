@@ -11,8 +11,10 @@ import { executorTelaPdv, AjudanteTela } from "./telapdv.js";
 import { LeitorSerial } from "./leitor.js";
 import { lerCatalogo, retratoDasComandas, diferencasComandas } from "./pdv.js";
 import { gerarRelatorio } from "./relatorio.js";
+import { extrairPaleta, placaDaLogo, corSugerida, temaDaCor, corValida } from "./cores.js";
 import path from "node:path";
 import fs from "node:fs";
+import crypto from "node:crypto";
 import { pathToFileURL } from "node:url";
 
 const ATUALIZAR_CATALOGO_MS = 2 * 60000;
@@ -54,6 +56,57 @@ export class Servico extends EventEmitter {
     this.executorFixo = executor; this.conferenciaFixa = conferencia;
     this.robo = new Robo({ fila: this.fila, ...this.montarRobo(), vidro, podeUsarTela: () => this.quiosqueLivre(), motivoOcupado: () => this.motivoOcupado(), modoTela: () => this.modoDurante(), bloqueado: () => (this.teste?.rodando ? "teste das comandas em andamento (Painel > Teste)" : null), registrar: (ev, d) => dados.registrar(ev, d) });
     this.leitor.on("codigo", (c) => this.codigo(c));
+    this.atualizarMarca();
+  }
+
+  /* ---------------- MARCA DO RESTAURANTE (0.3.8, Técnico > Aparência do quiosque) ----------------
+   * Logo em <dados>\marca\logo-<hash>.png (o nome muda quando a logo muda) + a cor escolhida = tema do quiosque.
+   * Sem logo e sem cor: as cores da Aliber, como sempre. */
+  pastaMarca() { return path.join(this.pasta, "marca"); }
+
+  atualizarMarca() {
+    const m = this.cfg.marca || {};
+    const nome = /^logo-[0-9a-f]{10}\.png$/.test(String(m.logo || "")) ? m.logo : "";
+    const arq = nome ? path.join(this.pastaMarca(), nome) : null;
+    const temLogo = !!arq && fs.existsSync(arq);
+    this.marca = {
+      logo: temLogo ? pathToFileURL(arq).href : null,
+      placa: temLogo && corValida(m.placa) ? m.placa : "",
+      boasvindas: String(m.boasvindas || "").slice(0, 80),
+      tema: corValida(m.cor) ? temaDaCor(m.cor) : null,
+    };
+    // logos que não são mais usadas (escolhidas e trocadas) saem da pasta
+    try { for (const n of fs.readdirSync(this.pastaMarca())) if (/^logo-[0-9a-f]{10}\.png$/.test(n) && n !== nome && n !== this.logoPreparada) fs.rmSync(path.join(this.pastaMarca(), n), { force: true }); } catch {}
+    return this.marca;
+  }
+
+  /**
+   * Logo escolhida no Técnico (main.js já abriu e reduziu a imagem): grava o PNG e lê as cores. Só vale depois de
+   * "Salvar configurações" (config.marca.logo = arquivo). png = PNG até 640 px; px = RGBA da versão pequena (~100 px).
+   */
+  prepararLogo({ png, px, w, h }) {
+    if (!png?.length || !px?.length || !w || !h) throw new Error("Não consegui ler esta imagem.");
+    const nome = `logo-${crypto.createHash("sha1").update(png).digest("hex").slice(0, 10)}.png`;
+    fs.mkdirSync(this.pastaMarca(), { recursive: true });
+    fs.writeFileSync(path.join(this.pastaMarca(), nome), png);
+    this.logoPreparada = nome;
+    const p = extrairPaleta(px, w, h);
+    if (!p.pixels) throw new Error("A imagem parece vazia (toda transparente ou de uma cor só).");
+    dados.registrar("marca-logo", { arquivo: nome, cores: p.cores.map((c) => c.hex), transparente: p.transparente, fundo: p.fundo });
+    return { arquivo: nome, dados: "data:image/png;base64," + Buffer.from(png).toString("base64"), cores: p.cores.map((c) => c.hex), cor: corSugerida(p), placa: placaDaLogo(p), transparente: p.transparente };
+  }
+
+  /** Logo salva hoje (para o Técnico mostrar a prévia). */
+  logoAtual() {
+    const m = this.cfg.marca || {};
+    if (!/^logo-[0-9a-f]{10}\.png$/.test(String(m.logo || ""))) return null;
+    try { return "data:image/png;base64," + fs.readFileSync(path.join(this.pastaMarca(), m.logo)).toString("base64"); } catch { return null; }
+  }
+
+  /** O que o quiosque recebe junto do estado: robô (barrinha), voz/sinal e a marca do restaurante. */
+  completar(e) {
+    e.robo = this.resumoRobo(); e.voz = this.cfg.voz; e.marca = this.marca;
+    return e;
   }
 
   montarRobo() {
@@ -159,8 +212,7 @@ export class Servico extends EventEmitter {
   }
 
   tick() {
-    const e = this.comFotos(this.fluxo.tick());
-    e.robo = this.resumoRobo(); e.voz = this.cfg.voz;
+    const e = this.completar(this.comFotos(this.fluxo.tick()));
     this.emit("estado", e);
     return e;
   }
@@ -169,7 +221,7 @@ export class Servico extends EventEmitter {
   /** Evento vindo das telas (ex.: qual voz o quiosque achou) para o registro. */
   registrarEvento(ev, d) { dados.registrar(ev, d); }
 
-  estadoQuiosque() { return { ...this.comFotos(this.fluxo.estado()), robo: this.resumoRobo(), voz: this.cfg.voz }; }
+  estadoQuiosque() { return this.completar({ ...this.comFotos(this.fluxo.estado()) }); }
 
   /**
    * Fotos do cadastro do PDV+ para o quiosque: endereço do arquivo guardado em <dados>/fotos (lerCatalogo).
@@ -226,8 +278,7 @@ export class Servico extends EventEmitter {
     const c = classificar(t, this.cfg.fluxo);
     const ehProdutoNovo = this.cat && c?.tipo === "produto" && !this.cat.produtos.has(t);
     if (ehProdutoNovo && Date.now() - this.cat.lidoEm > 10000) await this.atualizarCatalogo();
-    const e = this.comFotos(this.fluxo.codigo(t));
-    e.robo = this.resumoRobo(); e.voz = this.cfg.voz;
+    const e = this.completar(this.comFotos(this.fluxo.codigo(t)));
     this.emit("estado", e);
     return e;
   }
@@ -245,6 +296,8 @@ export class Servico extends EventEmitter {
     if (antiga.robo.modo !== this.cfg.robo.modo) this.robo.trocar(this.montarRobo());
     if (leitorMudou || antiga.robo.modo !== this.cfg.robo.modo) this.enviarGancho().catch(() => {});
     if (antiga.pastaPdv !== this.cfg.pastaPdv) this.atualizarCatalogo().catch(() => {});
+    this.logoPreparada = null;
+    this.atualizarMarca();
     return this.cfg;
   }
 

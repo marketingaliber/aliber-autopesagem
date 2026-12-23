@@ -13,7 +13,9 @@
 import { itensDaComanda } from "./pdv.js";
 
 export class ErroRobo extends Error {
-  constructor(msg, { nadaLancado = false, pausar = false } = {}) { super(msg); this.nadaLancado = nadaLancado; this.pausar = pausar; }
+  // causa: "pdv" = o PDV+ recusou (comanda aberta em outro aparelho, aviso ao salvar): não tem nada a ver com tecla
+  // ou clique perdido, então a próxima tentativa NÃO precisa da tela "Aguarde" (0.3.8)
+  constructor(msg, { nadaLancado = false, pausar = false, causa = null } = {}) { super(msg); this.nadaLancado = nadaLancado; this.pausar = pausar; this.causa = causa; }
 }
 
 // Erro "seguro" (nada lançado) volta para a fila sozinho: 30 s, 30 s, 2 min e 5 min depois (5 tentativas em ~8 min;
@@ -51,20 +53,25 @@ export function conferenciaPdv(pastaPdv, { ler = itensDaComanda, tempoLimiteMs =
       if (r.emFechamento) throw new ErroRobo(`A comanda ${pedido.comanda} está em fechamento no caixa. O pedido espera.`, { nadaLancado: true });
       return r;
     },
-    async depois(pedido, antes) {
-      const fim = Date.now() + tempoLimiteMs;
+    async depois(pedido, antes, { limiteMs = tempoLimiteMs } = {}) {
+      const fim = Date.now() + limiteMs;
       let ult = null, espera = primeiraMs;
       while (Date.now() < fim) {
         await new Promise((r) => setTimeout(r, espera));
         espera = intervaloMs;
         try { ult = confere(antes, await ler(pastaPdv(), pedido.comanda), pedido); if (ult.ok) return ult; } catch {}
       }
-      return ult || { ok: false, faltam: esperado(pedido), novos: [] };
+      // semLeitura: o banco não pôde ser lido nenhuma vez — NUNCA concluir daí que "nada foi gravado"
+      return ult || { ok: false, faltam: esperado(pedido), novos: [], semLeitura: true };
     },
   };
 }
 
 export const conferenciaSimulada = { async antes() { return { itens: [] }; }, async depois() { return { ok: true, faltam: [], novos: [] }; } };
+
+// Dúvida (o robô parou depois de começar a mexer na comanda): o BANCO decide antes de travar tudo. Espera até
+// esse tempo o item aparecer; se nada aparecer, nada foi gravado.
+export const CONFERIR_DUVIDA_MS = 6000;
 
 export class Robo {
   constructor({ fila, executor, conferencia, registrar = () => {}, intervaloMs = 300, vidro = null, podeUsarTela = () => true, motivoOcupado = () => null, modoTela = () => "aguarde", bloqueado = () => null }) {
@@ -161,9 +168,21 @@ export class Robo {
       if (this.vidro && this.executor.usaTela) this.vidro.ligar(modo);
       try { await this.executor.lancar(item); } finally { if (this.vidro && this.executor.usaTela) this.vidro.desligar(modo); }
       if (modo === "aguarde") this.forcarAguarde = false;
-    } catch (e) {
+    } catch (e0) {
+      let e = e0;
+      // DÚVIDA: antes de travar o robô, o banco do PDV+ diz o que aconteceu (Galpão 23/12: aviso do PDV+ com a mesma
+      // comanda aberta em outro aparelho, robô travado). Gravou tudo = conferido. Não gravou NADA (e o banco foi
+      // lido) = sai da comanda sem salvar e vira erro seguro (tenta de novo sozinho). Gravou só uma parte, banco
+      // ilegível ou não consegue sair da comanda = dúvida, como antes.
+      if (!(e instanceof ErroRobo && e.nadaLancado)) {
+        const r = await this.resolverDuvida(item, antes, e, modo);
+        if (r === "conferido") return;
+        if (r) e = r;
+      }
       const seguro = e instanceof ErroRobo && e.nadaLancado;
-      if (seguro && modo === "fundo") this.forcarAguarde = true;
+      // falhou em segundo plano sem lançar: a próxima tentativa usa a tela "Aguarde" (tecla/clique perdido). Recusa do
+      // próprio PDV+ (comanda em outro aparelho) não: a tela Aguarde só cobriria o quiosque sem ajudar em nada
+      if (seguro && modo === "fundo" && e.causa !== "pdv") this.forcarAguarde = true;
       // passo a passo do que o robô viu e a foto da tela do PDV+ (para o relatório do suporte)
       const diagnostico = e.trilha || e.foto ? { trilha: (e.trilha || []).slice(-60), foto: e.foto || null, em: new Date(Date.now()).toISOString() } : undefined;
       this.fila.marcar(item.id, seguro ? "erro" : "duvida", { erro: e.message, ultimoErro: e.message, nadaLancado: seguro, ...(diagnostico ? { diagnostico } : {}) });
@@ -190,6 +209,41 @@ export class Robo {
     }
   }
 }
+
+/**
+ * Robo.resolverDuvida: o executor parou depois de começar a mexer na comanda (pode ter gravado ou não).
+ * Devolve "conferido" (o banco tem tudo), um ErroRobo seguro (nada gravado e o PDV+ voltou para a lista) ou null
+ * (continua dúvida).
+ */
+Robo.prototype.resolverDuvida = async function (item, antes, e, modo) {
+  if (!antes || !this.conferencia?.depois) return null;
+  this.progresso = { fracao: 0.95, texto: `Comanda ${item.comanda}: conferindo no PDV+ o que aconteceu` };
+  let r;
+  try { r = await this.conferencia.depois(item, antes, { limiteMs: CONFERIR_DUVIDA_MS }); } catch { return null; }
+  const trilha = (e.trilha || this.executor.ultimaTrilha?.() || []).slice(-60);
+  if (r.ok) {
+    this.fila.marcar(item.id, "conferido", { nadaLancado: false, aviso: e.message });
+    this.ultimoErro = null;
+    this.ultimo = { ok: true, comanda: item.comanda, texto: `Lançado na comanda ${item.comanda} (o PDV+ deu um aviso, mas gravou)`, em: Date.now() };
+    this.registrar("duvida-resolvida", { id: item.id, comanda: item.comanda, como: "banco: gravou", erro: e.message, foto: e.foto || null, trilha });
+    // a tela pode ter ficado num aviso: deixa limpa para o próximo (sem salvar nada)
+    if (this.executor.limpar) {
+      if (this.vidro && this.executor.usaTela) this.vidro.ligar(modo);
+      try { await this.executor.limpar(); } finally { if (this.vidro && this.executor.usaTela) this.vidro.desligar(modo); }
+    }
+    return "conferido";
+  }
+  if (r.semLeitura || (r.novos || []).length || !this.executor.limpar) return null;
+  // nada novo na comanda: sai SEM salvar (descarta o que ficou digitado na tela) e só então é seguro repetir
+  let limpo = false;
+  if (this.vidro && this.executor.usaTela) this.vidro.ligar(modo);
+  try { limpo = await this.executor.limpar(); } finally { if (this.vidro && this.executor.usaTela) this.vidro.desligar(modo); }
+  if (!limpo) return null;
+  this.registrar("duvida-desfeita", { id: item.id, comanda: item.comanda, como: "banco: nada gravado", erro: e.message, foto: e.foto || null, trilha });
+  const err = new ErroRobo(`${e.message} O banco do PDV+ mostra que nada foi gravado: o robô saiu da comanda sem salvar e tenta de novo.`, { nadaLancado: true, causa: e.causa || null });
+  err.trilha = e.trilha; err.foto = e.foto;
+  return err;
+};
 
 /** Executor de teste: não toca no PDV+. */
 export function executorSimulado({ esperaMs = 1200 } = {}) {

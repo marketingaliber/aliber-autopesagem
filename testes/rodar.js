@@ -264,7 +264,9 @@ teste("Cliente fazendo errado (10/12): comanda bipada com o peso estabilizando =
   let e = pesar(b, fluxo, 0.45, 600);
   assert.equal(e.fase, "pesando");
   e = fluxo.codigo("9");
-  assert.equal(e.cor, "ok"); assert.match(e.frase, /Comanda 9 recebida/); assert.equal(fila.length, 0);
+  // 0.3.8: a mensagem da pesagem não muda (nada de comanda misturado nela); a comanda fica no quadro do pedido
+  assert.equal(e.frase, "Aguarde o sinal"); assert.equal(e.comandaGuardada, 9); assert.equal(e.pesagem.estado, "pesando"); assert.equal(fila.length, 0);
+  assert.equal(e.som.tipo, "bip");
   e = pesar(b, fluxo, 0.45, 2500);
   assert.equal(e.fase, "concluido"); assert.equal(fila.length, 1); assert.equal(fila[0].comanda, 9); assert.equal(fila[0].prato.liquidoKg, 0.45);
   andar(5000); e = pesar(b, fluxo, 0.45, 300);
@@ -421,7 +423,7 @@ teste("Programa reaberto com o prato na balança: até 10 min trava e pede para 
   assert.equal(e.frase, "Retire o prato da balança", "não pode dizer 'Coloque seu prato' com o prato em cima");
   silencio(fluxo, 3000);
   assert.equal(prato.travada, false);
-  e = fluxo.tick(); assert.equal(e.frase, "Coloque seu prato na balança");
+  e = fluxo.tick(); assert.equal(e.frase, "Coloque seu prato na balança e aguarde o sinal");
   const outro = montar(); outro.b.cfg.origem = "serial";
   outro.prato.restaurarTrava(Date.now() - 40 * 60000, 0.458);
   e = transmitir(outro.b, outro.fluxo, 0.458, 3500);              // mais de 10 min: mesmo peso registra
@@ -437,7 +439,7 @@ teste("Programa abre com a balança vazia (muda): fica 'vazia', não 'desconecta
   silencio(fluxo, 3000);
   e = fluxo.tick();
   assert.equal(b.status().estado, "vazia"); assert.equal(b.status().semLeitura, true);
-  assert.notEqual(e.cor, "erro"); assert.equal(e.frase, "Coloque seu prato na balança");
+  assert.notEqual(e.cor, "erro"); assert.equal(e.frase, "Coloque seu prato na balança e aguarde o sinal");
   b.atualizar({ estado: "erro", kg: null }); b.diag.aberta = false; // a leitura caiu e reabriu, balança ainda vazia
   e = fluxo.tick(); assert.equal(e.cor, "erro");                  // enquanto a porta está fechada: problema
   b.linhaScript("OPEN"); silencio(fluxo, 3000); e = fluxo.tick();
@@ -693,7 +695,8 @@ teste("Robô: com o quiosque ocupado, o robô de tela espera", async () => {
 });
 
 teste("Robô: falhou no meio = dúvida e o robô pausa", async () => {
-  const { f, id, r } = await rodarRobo({ async lancar() { throw new Error("tela inesperada"); } }, { async antes() { return { itens: [] }; }, async depois() { return { ok: true }; } });
+  // o banco mostra só PARTE do pedido: não dá para resolver sozinho
+  const { f, id, r } = await rodarRobo({ async lancar() { throw new Error("tela inesperada"); } }, { async antes() { return { itens: [] }; }, async depois() { return { ok: false, faltam: [{ codigo: "500", qtd: 0.512 }], novos: [{ id: 9 }] }; } });
   assert.equal(f.get(id).status, "duvida"); assert.ok(r.pausado);
   andar(60000); await r.ciclo();
   assert.equal(f.get(id).status, "duvida");               // nunca repete sozinho
@@ -735,7 +738,8 @@ teste("Robô: erro seguro tenta 5 vezes (30 s, 30 s, 2 min, 5 min) e pausa de PD
   // dúvida (pode ter lançado) NUNCA se desfaz sozinha
   const f2 = new Fila(pasta());
   f2.adicionar({ comanda: 4, prato: null, bebidas: [{ codigo: "1", qtd: 1 }] });
-  const r2 = new Robo({ fila: f2, conferencia: conferenciaSimuladaTeste(), executor: { async lancar() { throw new ErroRobo("parou no meio", { nadaLancado: false }); } } });
+  const r2 = new Robo({ fila: f2, conferencia: { async antes() { return { itens: [] }; }, async depois() { return { ok: false, faltam: [{ codigo: "1", qtd: 1 }], novos: [], semLeitura: true }; } },
+    executor: { async lancar() { throw new ErroRobo("parou no meio", { nadaLancado: false }); }, async limpar() { return true; } } });
   await r2.ciclo(); andar(3600000); await r2.ciclo();
   assert.ok(r2.pausado); assert.equal(r2.estado().retomaEmS, null);
 });
@@ -1440,6 +1444,193 @@ teste("Clique por mensagem que não chega: aprende o clique de verdade só quand
   const e = await comTempoReal(() => e2.lancar(tresAguas(45)).then(() => null, (x) => x));
   assert.ok(e instanceof ErroRobo && e.nadaLancado, e?.message); assert.deepEqual(p2.salvos, {});
   assert.ok(!p2.log.some((l) => l.startsWith("clique real no quiosque")));
+});
+
+/* ---------------- comanda aberta em outro aparelho / dúvida resolvida pelo banco (Galpão 23/12) ---------------- */
+// banco "de mentira" que lê o que o PdvFalso gravou (itens novos = gravados depois do "antes")
+const conferenciaDoFalso = (pdv) => ({
+  async antes(p) { return { itens: (pdv.salvos[p.comanda] || []).slice() }; },
+  async depois(p, antes) {
+    const novos = (pdv.salvos[p.comanda] || []).slice(antes.itens.length);
+    const qtd = (p.bebidas || []).reduce((a, b) => a + b.qtd, 0) + (p.prato ? 1 : 0);
+    const ok = novos.length === qtd;
+    return { ok, faltam: ok ? [] : [{ codigo: "?", qtd: qtd - novos.length }], novos };
+  },
+});
+
+/* ---------------- 0.3.8: faixa da balança sempre na tela, sinal, cores da logo ---------------- */
+teste("Balança na tela (0.3.8): a barra existe em TODOS os momentos e nunca some ao bipar a comanda", () => {
+  const { b, fluxo, fila } = montar();
+  let e = pesar(b, fluxo, null, 300);
+  assert.equal(e.frase, "Coloque seu prato na balança e aguarde o sinal"); assert.equal(e.detalhe, "ou bipe sua bebida");
+  assert.deepEqual([e.pesagem.estado, e.pesagem.progresso], ["livre", 0]);
+  e = pesar(b, fluxo, 0.45, 600);
+  assert.equal(e.fase, "pesando"); assert.equal(e.frase, "Aguarde o sinal"); assert.equal(e.pesagem.estado, "pesando");
+  const antes = e.pesagem.progresso; assert.ok(antes > 0 && antes < 1, String(antes));
+  // comanda bipada no meio da pesagem: a faixa continua "pesando" e a frase continua a da pesagem
+  e = fluxo.codigo("12");
+  assert.equal(e.pesagem.estado, "pesando"); assert.ok(e.pesagem.progresso >= antes); assert.equal(e.frase, "Aguarde o sinal");
+  assert.doesNotMatch(e.frase + " " + e.detalhe, /comanda/i, "nada de comanda misturado com a pesagem");
+  for (let i = 0; i < 3; i++) { e = pesar(b, fluxo, 0.45, 300); if (e.fase === "pesando") { assert.equal(e.pesagem.estado, "pesando"); assert.doesNotMatch(e.frase, /comanda/i); } }
+  e = pesar(b, fluxo, 0.45, 2500);
+  // o sinal: peso registrado; a comanda guardada fecha o pedido DEPOIS
+  assert.equal(e.fase, "concluido"); assert.equal(fila[0].comanda, 12);
+  assert.deepEqual([e.pesagem.estado, e.pesagem.progresso], ["registrado", 1]); assert.equal(e.som.tipo, "sinal");
+  assert.equal(e.detalhe, "Retire o prato. Bom apetite!");
+  e = pesar(b, fluxo, null, 600);
+  assert.equal(e.pesagem.estado, "livre");
+});
+
+teste("Balança na tela: retire (sinal) > comanda; prato anterior sem comanda = 'espera'; problema e tara aparecem na faixa", () => {
+  const { b, fluxo } = montar();
+  let e = pesar(b, fluxo, 0.5, 3500);
+  assert.equal(e.fase, "retire"); assert.equal(e.pesagem.estado, "registrado"); assert.equal(e.som.tipo, "sinal");
+  const seq = e.som.seq;
+  e = pesar(b, fluxo, null, 900);
+  assert.equal(e.fase, "comanda"); assert.equal(e.frase, "Bipe sua comanda"); assert.equal(e.pesagem.estado, "livre");
+  e = pesar(b, fluxo, 0.7, 1200);                                   // outro prato com o anterior esperando a comanda
+  assert.equal(e.pesagem.estado, "espera"); assert.match(e.pesagem.texto, /prato anterior/);
+  assert.equal(e.som.seq, seq, "não toca o sinal sem registrar");
+  const m = montar();
+  m.b.atualizar({ estado: "erro", kg: null, erro: "COM1" }); e = m.fluxo.tick();
+  assert.equal(e.pesagem.estado, "problema"); assert.match(e.pesagem.texto, /Balança/);
+  const t = montar();
+  t.b.atualizar({ estado: "negativo", kg: -0.2 }); e = t.fluxo.tick();
+  assert.equal(e.pesagem.estado, "tara");
+});
+
+teste("Cores da logo (0.3.8): acha a cor da marca, ignora o fundo branco do JPG e o tema tem contraste", async () => {
+  const { extrairPaleta, placaDaLogo, corSugerida, temaDaCor, contraste, corValida } = await import("../core/cores.js");
+  // logo 60x40: fundo BRANCO (JPG), um círculo laranja grande e texto preto pequeno
+  const w = 60, h = 40, px = new Uint8Array(w * h * 4);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = (y * w + x) * 4;
+    let c = [255, 255, 255];
+    if ((x - 20) ** 2 + (y - 20) ** 2 < 15 ** 2) c = [232, 115, 28];
+    else if (x > 40 && x < 56 && y > 16 && y < 24) c = [20, 20, 20];
+    px.set([c[0] - (x % 3), c[1], c[2] - (y % 2), 255], i);           // ruído de JPG
+  }
+  const p = extrairPaleta(px, w, h);
+  assert.equal(p.transparente, false); assert.ok(p.fundo && contraste(p.fundo, "#ffffff") < 1.1, p.fundo);
+  const sug = corSugerida(p);
+  assert.ok(contraste(sug, "#e8731c") < 1.15, `sugeriu ${sug}`);
+  assert.ok(!p.cores.some((c) => contraste(c.hex, "#ffffff") < 1.1), "o branco do fundo não vira cor");
+  assert.equal(placaDaLogo(p), p.fundo, "logo com fundo próprio ganha um cartão dessa cor");
+  // PNG transparente com letras pretas: placa branca para não sumir no fundo escuro
+  const t = new Uint8Array(w * h * 4);
+  for (let y = 10; y < 30; y++) for (let x = 5; x < 55; x++) t.set([15, 15, 15, 255], (y * w + x) * 4);
+  const pt = extrairPaleta(t, w, h);
+  assert.equal(pt.transparente, true); assert.equal(pt.escura, true); assert.equal(placaDaLogo(pt), "#ffffff");
+  // tema: fundo escuro, destaque legível, letras claras; cor inválida = cores da Aliber (null)
+  for (const cor of ["#e8731c", "#c41e3a", "#1b52a4", "#000000", "#ffffff", "#f5c400", "#2e7d32"]) {
+    const tm = temaDaCor(cor);
+    assert.ok(contraste(tm["--destaque"], tm["--bg"]) >= 4.5, cor);
+    assert.ok(contraste(tm["--fg"], tm["--painel"]) >= 7, cor);
+    assert.ok(contraste(tm["--mut"], tm["--bg"]) >= 4.5, cor);
+  }
+  assert.equal(temaDaCor("laranja"), null); assert.equal(corValida("#12ab9z"), false);
+});
+
+teste("Marca no serviço (0.3.8): logo gravada com nome pelo conteúdo, vai para o quiosque só depois de salvar", async () => {
+  const dir = pasta();
+  const srv = new Servico({ pasta: dir, lerCat: async () => ({ produtos: new Map(), comandas: new Set(), lidoEm: Date.now() }) });
+  assert.deepEqual(srv.estadoQuiosque().marca, { logo: null, placa: "", boasvindas: "", tema: null });
+  const w = 4, h = 4, px = new Uint8Array(w * h * 4).fill(0);
+  for (let i = 5; i < 11; i++) px.set([200, 30, 40, 255], i * 4);
+  const r = srv.prepararLogo({ png: Buffer.from("png-de-teste"), px, w, h });
+  assert.match(r.arquivo, /^logo-[0-9a-f]{10}\.png$/); assert.match(r.dados, /^data:image\/png;base64,/);
+  assert.ok(fs.existsSync(path.join(dir, "marca", r.arquivo)));
+  assert.equal(srv.estadoQuiosque().marca.logo, null, "escolher não muda o quiosque; só salvar");
+  srv.configurar({ marca: { logo: r.arquivo, cor: r.cor, placa: r.placa, boasvindas: "Bem-vindo!" } });
+  const m = srv.estadoQuiosque().marca;
+  assert.match(m.logo, /^file:.*logo-[0-9a-f]{10}\.png$/); assert.equal(m.boasvindas, "Bem-vindo!"); assert.ok(m.tema["--bg"]);
+  assert.equal(srv.logoAtual(), r.dados);
+  // outra logo escolhida e salva: a velha sai da pasta
+  const r2 = srv.prepararLogo({ png: Buffer.from("outra"), px, w, h });
+  srv.configurar({ marca: { logo: r2.arquivo } });
+  assert.deepEqual(fs.readdirSync(path.join(dir, "marca")), [r2.arquivo]);
+  // nome estranho na config (mexeram no arquivo) não vira caminho
+  srv.configurar({ marca: { logo: "../config.json" } });
+  assert.equal(srv.estadoQuiosque().marca.logo, null);
+  srv.configurar({ marca: { logo: "", cor: "" } });
+  assert.equal(srv.estadoQuiosque().marca.tema, null, "sem cor = cores da Aliber");
+  srv.parar?.();
+});
+
+teste("Recusa do PDV+ (comanda em outro aparelho) em segundo plano NÃO joga a próxima tentativa na tela Aguarde", async () => {
+  const pdv = galpao(new PdvFalso({ produtos: [...PRODUTOS, AGUA], comandas: [45] }));
+  pdv.emOutroAparelho = { 45: 1 };
+  const f = new Fila(pasta()); f.adicionar(tresAguas(45));
+  const robo = new Robo({ fila: f, executor: executorTelaPdv({ ajudante: pdv.ajudante(), fator: 0.01 }), conferencia: conferenciaDoFalso(pdv), modoTela: () => "fundo" });
+  await comTempoReal(() => robo.ciclo());
+  assert.equal(robo.forcarAguarde, false, "o PDV+ recusou: a tela Aguarde não ajudaria");
+  // tecla/clique perdido em segundo plano (erro seguro comum) continua indo para a tela Aguarde na próxima
+  const f2 = new Fila(pasta()); f2.adicionar(tresAguas(45));
+  const r2 = new Robo({ fila: f2, executor: { nome: "t", usaTela: true, async lancar() { throw new ErroRobo("tecla perdida", { nadaLancado: true }); } }, conferencia: { antes: async () => [], depois: async () => ({ ok: false, faltam: [], novos: [] }) }, modoTela: () => "fundo" });
+  await r2.ciclo();
+  assert.equal(r2.forcarAguarde, true);
+});
+
+teste("Comanda aberta em OUTRO aparelho ao abrir: sai sem salvar, erro seguro (robô não para) e lança quando liberar", async () => {
+  const pdv = galpao(new PdvFalso({ produtos: [...PRODUTOS, AGUA], comandas: [21, 45] }));
+  pdv.emOutroAparelho = { 45: 1 };
+  const ex = executorTelaPdv({ ajudante: pdv.ajudante(), fator: 0.01 });
+  const e = await comTempoReal(() => ex.lancar(tresAguas(45)).then(() => null, (x) => x));
+  assert.ok(e instanceof ErroRobo && e.nadaLancado, e?.message); assert.equal(e.pausar, false);
+  assert.match(e.message, /aberta em outro aparelho \(o PDV\+ disse: "Esta comanda está sendo utilizada em outro dispositivo\."\)/);
+  assert.deepEqual(pdv.salvos, {}); assert.equal(pdv.tela, "lista");
+  // na fila: erro seguro, os outros pedidos seguem, e ele entra quando o outro aparelho largar a comanda
+  pdv.emOutroAparelho = { 45: 1 };
+  const f = new Fila(pasta());
+  const id45 = f.adicionar(tresAguas(45)); const id21 = f.adicionar(tresAguas(21));
+  const robo = new Robo({ fila: f, executor: executorTelaPdv({ ajudante: pdv.ajudante(), fator: 0.01 }), conferencia: conferenciaDoFalso(pdv) });
+  await comTempoReal(() => robo.ciclo());
+  assert.equal(f.get(id45).status, "erro"); assert.equal(robo.pausado, null, "não trava o robô");
+  await comTempoReal(() => robo.ciclo());
+  assert.equal(f.get(id21).status, "conferido", "o próximo pedido seguiu");
+  f.repetir(id45); await comTempoReal(() => robo.ciclo());   // (no teste o relógio real não anda os 30 s da repetição)
+  assert.equal(f.get(id45).status, "conferido");
+  assert.deepEqual(pdv.salvos, { 45: aguas(3), 21: aguas(3) });
+});
+
+teste("Aviso ao SALVAR (comanda mexida em outro aparelho): o banco decide — nada gravado = sai sem salvar e repete; gravou = conferido", async () => {
+  const ev = [];
+  // 1) o PDV+ NÃO gravou e avisou
+  const pdv = galpao(new PdvFalso({ produtos: [...PRODUTOS, AGUA], comandas: [21] }));
+  pdv.conflitoAoSalvar = 1;
+  const f = new Fila(pasta()); const id = f.adicionar(tresAguas(21));
+  const robo = new Robo({ fila: f, executor: executorTelaPdv({ ajudante: pdv.ajudante(), fator: 0.01 }), conferencia: conferenciaDoFalso(pdv), registrar: (e, d) => ev.push([e, d]) });
+  await comTempoReal(() => robo.ciclo());
+  assert.equal(f.get(id).status, "erro", f.get(id).erro); assert.equal(f.get(id).nadaLancado, true);
+  assert.match(f.get(id).erro, /Não foi possível salvar\. A comanda foi alterada em outro dispositivo\..*nada foi gravado/);
+  assert.equal(robo.pausado, null, "não trava"); assert.equal(pdv.tela, "lista", "saiu da comanda sem salvar"); assert.deepEqual(pdv.salvos, {});
+  assert.ok(ev.some(([e]) => e === "duvida-desfeita"));
+  f.repetir(id); await comTempoReal(() => robo.ciclo());
+  assert.equal(f.get(id).status, "conferido"); assert.deepEqual(pdv.salvos, { 21: aguas(3) }, "gravou 1 vez só");
+  // 2) o PDV+ GRAVOU e mostrou um aviso por cima
+  const p2 = galpao(new PdvFalso({ produtos: [...PRODUTOS, AGUA], comandas: [21] }));
+  p2.gravaEAvisa = 1;
+  const f2 = new Fila(pasta()); const id2 = f2.adicionar(tresAguas(21));
+  const r2 = new Robo({ fila: f2, executor: executorTelaPdv({ ajudante: p2.ajudante(), fator: 0.01 }), conferencia: conferenciaDoFalso(p2), registrar: (e, d) => ev.push([e, d]) });
+  await comTempoReal(() => r2.ciclo());
+  assert.equal(f2.get(id2).status, "conferido"); assert.equal(r2.pausado, null);
+  assert.deepEqual(p2.salvos, { 21: aguas(3) }); assert.equal(p2.tela, "lista", "aviso fechado");
+  assert.ok(ev.some(([e, d]) => e === "duvida-resolvida" && /sincronizada/.test(d.erro)));
+});
+
+teste("Dúvida pelo banco: parte gravada, banco ilegível ou tela que não limpa = continua dúvida e o robô para", async () => {
+  const casos = [
+    [{ ok: false, faltam: [{ codigo: "1", qtd: 1 }], novos: [{ id: 1 }] }, true],   // só parte
+    [{ ok: false, faltam: [{ codigo: "1", qtd: 1 }], novos: [], semLeitura: true }, true],
+    [{ ok: false, faltam: [{ codigo: "1", qtd: 1 }], novos: [] }, false],            // nada gravado, mas não sai da comanda
+  ];
+  for (const [banco, limpa] of casos) {
+    const f = new Fila(pasta()); const id = f.adicionar({ ...pedidoTeste });
+    const r = new Robo({ fila: f, executor: { async lancar() { throw new ErroRobo("aviso ao salvar", { nadaLancado: false }); }, async limpar() { return limpa; } },
+      conferencia: { async antes() { return { itens: [] }; }, async depois() { return banco; } } });
+    await r.ciclo();
+    assert.equal(f.get(id).status, "duvida", JSON.stringify(banco)); assert.ok(r.pausado);
+  }
 });
 
 /* ---------------- banco real (só se o backup estiver na máquina) ---------------- */

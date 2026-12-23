@@ -8,52 +8,100 @@
 @font-face{font-family:Poppins;font-weight:600;src:url(fontes/poppins-latin-600-normal.woff2) format("woff2")}
 @font-face{font-family:Poppins;font-weight:700;src:url(fontes/poppins-latin-700-normal.woff2) format("woff2")}
 @font-face{font-family:Poppins;font-weight:800;src:url(fontes/poppins-latin-800-normal.woff2) format("woff2")}
-/* Um passo por vez, em letras enormes; legível a 2-3 m. O peso fica embaixo, menor. */
-:root{--bg:#0f2a55;--fg:#f4f7fb;--mut:#9aabc6;--linha:#2b4a7d;--azul:#8fb4f5;--vermelho:#f2606b;--ok:#3ccf8e;--aviso:#f5b84a;--erro:#f2606b;color-scheme:dark}
+/* Um passo por vez, em letras enormes; legível a 2-3 m. Embaixo, SEMPRE na tela, a faixa da balança (peso + barra
+   de estabilização). Cores: as da Aliber, ou as da logo do restaurante (Técnico > Aparência do quiosque, 0.3.8). */
+:root{--bg:#0f2a55;--bg2:#183f7c;--painel:#0b2147;--linha:#2b4a7d;--trilho:#071833;--destaque:#8fb4f5;--fg:#f4f7fb;--mut:#9aabc6;
+  --vermelho:#f2606b;--ok:#3ccf8e;--aviso:#f5b84a;--erro:#f2606b;--espera:rgba(15,42,85,.94);--placa:transparent;color-scheme:dark}
 *{box-sizing:border-box}
-html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font-family:Poppins,"Segoe UI",system-ui,sans-serif;overflow:hidden;user-select:none;cursor:none}
-.k{height:100%;display:grid;grid-template-rows:auto 1fr auto;padding:calc(2.5vh + clamp(18px,2.4vh,24px)) 4vw 3vh}
-.topo{display:flex;justify-content:space-between;align-items:center;font-size:clamp(15px,2.2vh,24px);color:var(--mut)}
-.marca{font-weight:800;font-size:1.2em}.marca .a{color:var(--vermelho)}.marca .b{color:var(--azul)}
-.tempo{font-variant-numeric:tabular-nums;opacity:0;transition:opacity .3s}.tempo.on{opacity:1}
-.palco{display:grid;grid-template-columns:1fr auto;gap:3vw;align-items:center;min-height:0}
-.centro{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:3vh;min-width:0}
-.frase{font-size:min(8.5vw,13vh);font-weight:800;line-height:1.04;letter-spacing:-.02em;max-width:100%;transition:color .3s}
+html,body{margin:0;height:100%;color:var(--fg);font-family:Poppins,"Segoe UI",system-ui,sans-serif;overflow:hidden;user-select:none;cursor:none}
+html{background:var(--bg)}
+body{background:radial-gradient(130% 95% at 50% 36%,var(--bg2) 0%,var(--bg) 64%);transition:background .4s}
+.k{height:100%;display:grid;grid-template-rows:auto minmax(0,1fr) auto;gap:1.8vh;padding:calc(1.4vh + clamp(18px,2.4vh,24px)) 3.2vw 2.4vh}
+
+/* topo: marca (Aliber ou logo do restaurante) · contagem · relógio */
+.topo{display:flex;align-items:center;gap:2vw;min-height:6.4vh;font-size:clamp(14px,2.1vh,22px);color:var(--mut)}
+.topo .esq,.topo .dir{flex:1;display:flex;align-items:center;min-width:0}
+.topo .dir{justify-content:flex-end;gap:1.2em}
+.marca{font-weight:800;font-size:1.2em}.marca .a{color:var(--vermelho)}.marca .b{color:#8fb4f5}
+.logo-topo{height:6.4vh;max-width:24vw;object-fit:contain;display:none}
+.credito{font-size:.72em;opacity:.65;display:none;white-space:nowrap}
+.com-logo .logo-topo,.com-logo .credito{display:block}.com-logo .marca{display:none}
+.k.inicio.com-logo.com-hero .logo-topo{visibility:hidden}          /* no início a logo aparece grande no meio */
+img.placa{background:var(--placa);border-radius:1.1vh;padding:.5vh .8vh}
+.tempo{font-variant-numeric:tabular-nums;opacity:0;transition:opacity .3s;white-space:nowrap}.tempo.on{opacity:1}
+
+/* meio: o que fazer agora (frase + detalhe) e, ao lado, o pedido */
+.palco{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2.6vw;align-items:center;min-height:0}
+.centro{--tam:min(8.5vw,13vh);height:100%;min-height:0;min-width:0;display:flex;align-items:center;justify-content:center;overflow:hidden}
+.miolo{display:flex;flex-direction:column;align-items:center;text-align:center;gap:2.4vh;max-width:100%}
+.hero{display:none;flex-direction:column;align-items:center;gap:1.4vh;max-width:100%}
+.k.inicio.com-logo .hero.on{display:flex}
+.hero img{max-height:min(24vh,calc(var(--tam) * 1.9));max-width:min(48vw,680px);object-fit:contain}
+.hero img.placa{padding:1.5vh 2.2vh;border-radius:2.6vh;box-shadow:0 1.6vh 4.5vh rgba(0,0,0,.35)}
+.boasvindas{font-size:calc(var(--tam) * .36);font-weight:700;color:var(--destaque);line-height:1.15;max-width:100%}
+.boasvindas:empty{display:none}
+.frase{font-size:var(--tam);font-weight:800;line-height:1.05;letter-spacing:-.02em;max-width:100%;text-wrap:balance;transition:color .3s}
 .frase.ok{color:var(--ok)}.frase.aviso{color:var(--aviso)}.frase.erro{color:var(--erro)}
 /* texto de apoio ("ou bipe sua bebida"...): 75% do tamanho da frase principal, pedido do dono */
-.detalhe{font-size:min(6.4vw,9.75vh);line-height:1.1;color:var(--mut);font-weight:700;max-width:100%;min-height:1.1em}
-.barra{width:min(55vw,700px);height:clamp(10px,1.6vh,16px);border-radius:99px;background:#16233a;overflow:hidden;visibility:hidden}
-.barra.on{visibility:visible}
-.barra div{height:100%;width:0;background:var(--azul);border-radius:99px;transition:width .3s linear}
-.comanda{font-size:clamp(26px,6vh,64px);font-weight:800;border-radius:999px;padding:.12em .9em;background:#0f3d2b;color:var(--ok);display:none}
-.pedido{min-width:min(30vw,460px);max-width:34vw;background:#0b2147;border:2px solid var(--linha);border-radius:24px;padding:2.4vh 1.8vw;display:none;font-size:clamp(16px,2.6vh,28px)}
+.detalhe{font-size:calc(var(--tam) * .75);line-height:1.1;color:var(--mut);font-weight:700;max-width:100%;text-wrap:balance}
+.detalhe:empty{display:none}
+.comanda{font-size:calc(var(--tam) * .5);font-weight:800;border-radius:999px;padding:.12em .9em;background:rgba(60,207,142,.16);color:var(--ok);display:none}
+
+.pedido{min-width:min(30vw,460px);max-width:34vw;background:var(--painel);border:2px solid var(--linha);border-radius:24px;padding:2.4vh 1.8vw;display:none;font-size:clamp(16px,2.6vh,28px)}
 .pedido.on{display:block}
-.pedido h2{margin:0 0 1.2vh;font-size:.8em;letter-spacing:.14em;text-transform:uppercase;color:var(--azul)}
-.pedido .l{display:flex;justify-content:space-between;align-items:center;gap:1em;padding:.5vh 0;border-bottom:1px solid #1d3a68}
+.pedido h2{margin:0 0 1.2vh;font-size:.8em;letter-spacing:.14em;text-transform:uppercase;color:var(--destaque)}
+.pedido .cmd{display:none;align-items:center;gap:.5em;margin:0 0 1.6vh;padding:.45em .8em;border-radius:14px;background:rgba(60,207,142,.14);color:var(--ok);font-weight:800}
+.pedido .cmd.on{display:flex}
+.pedido .cmd small{font-weight:600;color:var(--mut);font-size:.72em;margin-left:auto;text-align:right}
+.pedido .l{display:flex;justify-content:space-between;align-items:center;gap:1em;padding:.5vh 0;border-bottom:1px solid var(--linha)}
 .pedido .l>span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pedido .l>span:last-child{font-variant-numeric:tabular-nums;font-weight:700;flex:none}
+.pedido .l.vaz{color:var(--mut)}
 /* foto pequena do produto na lista do pedido (cadastro do PDV+) */
 .pedido .l .n{display:flex;align-items:center;gap:.55em;min-width:0}
 .pedido .l .n img{width:2.3em;height:2.3em;object-fit:contain;background:#fff;border-radius:.45em;padding:.12em;flex:none}
 .pedido .l .n span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pedido .t{display:flex;justify-content:space-between;margin-top:1.4vh;font-weight:800;font-size:1.25em}
 /* FOTO GRANDE do produto que acabou de ser bipado (~3 s), no lugar da frase */
 .adic{display:none;flex-direction:column;align-items:center;gap:1.8vh;max-width:100%}
 .centro.com-adic .adic{display:flex}
-.centro.com-adic>:not(.adic){display:none!important}
-.adic img{width:min(42vh,32vw);height:min(42vh,32vw);object-fit:contain;background:#fff;border-radius:28px;padding:1.6vh;box-shadow:0 2vh 6vh rgba(0,0,0,.35)}
-.adic .ok{font-size:min(6.4vw,9.5vh);font-weight:800;line-height:1;color:var(--ok)}
-.adic .nome{font-size:min(3.6vw,5.4vh);font-weight:700;line-height:1.15;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.centro.com-adic .miolo>:not(.adic){display:none!important}
+.adic img{width:min(38vh,30vw);height:min(38vh,30vw);object-fit:contain;background:#fff;border-radius:28px;padding:1.6vh;box-shadow:0 2vh 6vh rgba(0,0,0,.35)}
+.adic .ok{font-size:min(6.4vw,9vh);font-weight:800;line-height:1;color:var(--ok)}
+.adic .nome{font-size:min(3.6vw,5vh);font-weight:700;line-height:1.15;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .adic.pop img{animation:pop .45s cubic-bezier(.2,.9,.3,1.25)}
 .adic.pop .ok{animation:sobe .45s ease-out}
 @keyframes pop{0%{transform:scale(.55);opacity:0}100%{transform:scale(1);opacity:1}}
 @keyframes sobe{0%{transform:translateY(1.5vh);opacity:0}100%{transform:none;opacity:1}}
-.pedido .t{display:flex;justify-content:space-between;margin-top:1.4vh;font-weight:800;font-size:1.25em}
-.base{display:flex;justify-content:center;align-items:baseline;gap:2.5vw;flex-wrap:wrap}
-.peso{font-variant-numeric:tabular-nums;font-weight:800;font-size:clamp(40px,9vh,104px);letter-spacing:-.02em;transition:color .3s,opacity .3s}
-.peso small{font-size:.45em;color:var(--mut);margin-left:.15em}
-.peso.apagado{opacity:.25}.peso.ok{color:var(--ok)}
-.valor{font-variant-numeric:tabular-nums;font-weight:800;font-size:clamp(28px,6vh,70px);display:none}
-.espera{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:rgba(15,42,85,.92);font-size:min(7vw,10vh);font-weight:800}
+
+/* BALANÇA (0.3.8, pedido do dono): SEMPRE visível, por cima até da tela "Aguarde". Peso · barra · valor */
+.balanca{position:relative;z-index:45;display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:2.4vw;background:var(--painel);border:2px solid var(--linha);border-radius:3vh;padding:1.7vh 2.4vw;transition:border-color .3s}
+.peso{font-variant-numeric:tabular-nums;font-weight:800;font-size:clamp(34px,7.4vh,92px);letter-spacing:-.02em;line-height:1;transition:color .3s,opacity .3s;white-space:nowrap}
+.peso small{font-size:.42em;color:var(--mut);margin-left:.15em}
+.peso.apagado{opacity:.3}
+.medidor{display:flex;flex-direction:column;gap:1.1vh;min-width:0}
+.rotulo{display:flex;align-items:center;gap:.55em;font-size:clamp(15px,2.9vh,34px);font-weight:700;color:var(--mut);white-space:nowrap;min-width:0;transition:color .3s}
+.rotulo .txt{overflow:hidden;text-overflow:ellipsis}
+.rotulo .pct{margin-left:auto;font-variant-numeric:tabular-nums;padding-left:.6em}
+.icone{width:1.15em;height:1.15em;border-radius:50%;border:.15em solid currentColor;flex:none;display:grid;place-items:center;font-size:.85em;line-height:1;font-weight:800}
+.barra{height:clamp(18px,3.4vh,36px);border-radius:99px;background:var(--trilho);border:2px solid var(--linha);overflow:hidden}
+.barra .in{height:100%;width:0;border-radius:99px;background:var(--destaque);transition:width .3s linear,background-color .3s}
+.valor{font-variant-numeric:tabular-nums;font-weight:800;font-size:clamp(26px,5.6vh,68px);white-space:nowrap;visibility:hidden}
+.valor.on{visibility:visible}
+.balanca.pesando .rotulo{color:var(--fg)}
+.balanca.pesando .icone{border-right-color:transparent;animation:gira .9s linear infinite}
+.balanca.pesando .barra .in{background-image:repeating-linear-gradient(-45deg,rgba(255,255,255,.22) 0 .9vh,transparent .9vh 1.8vh);background-size:200% 100%;animation:listras 1.2s linear infinite}
+.balanca.registrado{border-color:var(--ok)}
+.balanca.registrado .rotulo,.balanca.registrado .peso{color:var(--ok)}
+.balanca.registrado .barra .in{background:var(--ok)}
+.balanca.sinal{animation:sinal 1.3s ease-out}
+.balanca.espera .rotulo,.balanca.tara .rotulo{color:var(--aviso)}
+.balanca.problema{border-color:var(--erro)}.balanca.problema .rotulo{color:var(--erro)}
+@keyframes gira{to{transform:rotate(360deg)}}
+@keyframes listras{to{background-position:-3.6vh 0}}
+@keyframes sinal{0%{box-shadow:0 0 0 0 rgba(60,207,142,.75)}100%{box-shadow:0 0 0 3.2vh rgba(60,207,142,0)}}
+
+.espera{position:fixed;inset:0;z-index:40;display:none;align-items:center;justify-content:center;background:var(--espera);font-size:min(7vw,10vh);font-weight:800}
 .espera.on{display:flex}
 /* BARRINHA DO ROBÔ (pedido do técnico): sempre visível, pequena, NO TOPO, por cima de tudo (até do "Aguarde um instante") */
 .status{position:fixed;left:0;right:0;top:0;height:clamp(18px,2.4vh,24px);display:flex;align-items:center;gap:.6em;padding:0 1.2vw;font-size:clamp(11px,1.35vh,14px);font-weight:600;color:#c9d6ee;background:rgba(5,14,32,.78);z-index:50;white-space:nowrap}
@@ -66,26 +114,39 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font-family:
 .status .conta{color:var(--mut)}.status .conta b{color:var(--erro);font-weight:700}
 .status.pronto .ponto,.status.ok .ponto,.status.pronto .linha div,.status.ok .linha div{background:var(--ok)}
 .status.esperando .ponto,.status.esperando .linha div{background:var(--aviso)}
-.status.lancando .ponto,.status.lancando .linha div{background:var(--azul)}
+.status.lancando .ponto,.status.lancando .linha div{background:#8fb4f5}
 .status.erro .ponto,.status.erro .linha div,.status.tecnico .ponto,.status.tecnico .linha div{background:var(--erro)}
 .status.erro .texto,.status.tecnico .texto{color:#ffb3b9}
-@media (prefers-reduced-motion:reduce){*{transition:none!important}.status .linha.indef div{animation:none;width:100%}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}.status .linha.indef div{width:100%}}
 </style>
 </head>
 <body>
-<div class="k">
-  <div class="topo"><span class="marca"><span class="a">Aliber</span> <span class="b">Autopesagem</span></span><span class="tempo" id="tempo"></span><span id="relogio"></span></div>
+<div class="k inicio" id="k">
+  <div class="topo">
+    <div class="esq"><span class="marca"><span class="a">Aliber</span> <span class="b">Autopesagem</span></span><img class="logo-topo" id="logo-topo" alt=""></div>
+    <span class="tempo" id="tempo"></span>
+    <div class="dir"><span class="credito">Aliber Autopesagem</span><span id="relogio"></span></div>
+  </div>
   <div class="palco">
     <div class="centro" id="centro" aria-live="polite">
-      <div class="adic" id="adic"><img id="adic-foto" alt=""><div class="ok">Adicionado!</div><div class="nome" id="adic-nome"></div></div>
-      <div class="frase" id="frase">Conectando…</div>
-      <div class="comanda" id="comanda"></div>
-      <div class="barra" id="barra"><div id="barra-in"></div></div>
-      <div class="detalhe" id="detalhe"></div>
+      <div class="miolo" id="miolo">
+        <div class="hero" id="hero"><img id="logo-hero" alt=""><div class="boasvindas" id="boasvindas"></div></div>
+        <div class="adic" id="adic"><img id="adic-foto" alt=""><div class="ok">Adicionado!</div><div class="nome" id="adic-nome"></div></div>
+        <div class="frase" id="frase">Conectando…</div>
+        <div class="comanda" id="comanda"></div>
+        <div class="detalhe" id="detalhe"></div>
+      </div>
     </div>
-    <div class="pedido" id="pedido"><h2>Seu pedido</h2><div id="linhas"></div><div class="t"><span>Total</span><span id="total"></span></div></div>
+    <div class="pedido" id="pedido"><div class="cmd" id="ped-cmd"></div><h2>Seu pedido</h2><div id="linhas"></div><div class="t"><span>Total</span><span id="total"></span></div></div>
   </div>
-  <div class="base"><div class="peso apagado" id="peso">0,000<small>kg</small></div><div class="valor" id="valor"></div></div>
+  <div class="balanca livre" id="balanca">
+    <div class="peso apagado" id="peso">0,000<small>kg</small></div>
+    <div class="medidor">
+      <div class="rotulo"><span class="icone" id="bal-icone"></span><span class="txt" id="bal-texto">Balança pronta</span><span class="pct" id="bal-pct"></span></div>
+      <div class="barra" id="barra"><div class="in" id="barra-in"></div></div>
+    </div>
+    <div class="valor" id="valor"></div>
+  </div>
 </div>
 <div class="espera" id="espera">Aguarde um instante…</div>
 <div class="status pronto" id="status"><div class="linha" id="status-linha"><div id="status-prog"></div></div><span class="ponto"></span><span class="texto" id="status-texto">Robô…</span><span class="conta" id="status-conta"></span></div>
@@ -110,7 +171,7 @@ function escolherVoz() {
   if (vs.length && chave !== voz.avisou) { voz.avisou = chave; window.aliber.vozInfo?.(info).catch(() => {}); }
 }
 if (window.speechSynthesis) { speechSynthesis.onvoiceschanged = escolherVoz; escolherVoz(); }
-function falar(e) {
+function falar(e, atrasoMs = 0) {
   const f = e.fala;
   if (voz.seq === null) { voz.seq = f ? f.seq : 0; return; }
   if (!f || f.seq === voz.seq) return;
@@ -124,47 +185,153 @@ function falar(e) {
   u.volume = Math.max(0, Math.min(1, (cfg.volume ?? 100) / 100));
   u.rate = Math.max(0.6, Math.min(1.6, cfg.velocidade ?? 1));
   u.onerror = (ev) => { if (ev.error !== "interrupted" && ev.error !== "canceled") window.aliber.vozInfo?.({ erro: ev.error }).catch(() => {}); };
-  speechSynthesis.cancel();                  // fala nova corta a anterior (o cliente já está no passo seguinte)
-  speechSynthesis.speak(u);
+  const dizer = () => { speechSynthesis.cancel(); speechSynthesis.speak(u); };   // fala nova corta a anterior
+  if (atrasoMs > 0) setTimeout(dizer, atrasoMs); else dizer();
 }
 
+/* SINAL SONORO (0.3.8): "sinal" = o peso registrou (dois tons, "plim"); "bip" = comanda lida enquanto o peso
+   estabiliza. Toca pelo alto-falante do Windows, no volume da voz. Técnico > Voz > "Sinal sonoro" desliga. */
+const som = { seq: null, ctx: null };
+function tocar(e) {
+  const s = e.som;
+  if (som.seq === null) { som.seq = s ? s.seq : 0; return false; }
+  if (!s || s.seq === som.seq) return false;
+  som.seq = s.seq;
+  const cfg = e.voz || {};
+  if (cfg.sinal === false) return false;
+  try {
+    som.ctx = som.ctx || new AudioContext();
+    if (som.ctx.state === "suspended") som.ctx.resume();
+    const vol = Math.max(0, Math.min(1, (cfg.volume ?? 100) / 100)) * 0.32;
+    const notas = s.tipo === "sinal" ? [[880, 0, 0.14], [1318.5, 0.12, 0.3]] : [[1046.5, 0, 0.09]];
+    for (const [freq, ini, dur] of notas) {
+      const o = som.ctx.createOscillator(), g = som.ctx.createGain(), t0 = som.ctx.currentTime + ini;
+      o.type = "sine"; o.frequency.value = freq;
+      g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(Math.max(0.0002, vol), t0 + 0.015); g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+      o.connect(g).connect(som.ctx.destination); o.start(t0); o.stop(t0 + dur + 0.03);
+    }
+  } catch {}
+  return s.tipo === "sinal";
+}
+
+/* MARCA DO RESTAURANTE (0.3.8): logo + cores vindas do Técnico. Sem logo/cor: as cores da Aliber. */
+const VARS_TEMA = ["--bg", "--bg2", "--painel", "--linha", "--trilho", "--destaque", "--fg", "--mut", "--espera"];
+let chaveMarca = null, logoRuim = null;
+function aplicarMarca(m) {
+  const chave = JSON.stringify(m || null);
+  if (chave === chaveMarca) return;
+  chaveMarca = chave;
+  const raiz = document.documentElement;
+  for (const v of VARS_TEMA) raiz.style.removeProperty(v);
+  if (m && m.tema) for (const [k, v] of Object.entries(m.tema)) if (VARS_TEMA.includes(k)) raiz.style.setProperty(k, v);
+  raiz.style.setProperty("--placa", (m && m.placa) || "transparent");
+  const logo = m && m.logo && m.logo !== logoRuim ? m.logo : null;
+  $("#k").classList.toggle("com-logo", !!logo);
+  for (const img of [$("#logo-topo"), $("#logo-hero")]) {
+    if (logo) { if (img.getAttribute("src") !== logo) img.setAttribute("src", logo); } else img.removeAttribute("src");
+    img.classList.toggle("placa", !!(m && m.placa));
+  }
+  $("#boasvindas").textContent = (m && m.boasvindas) || "";
+  caber(true);
+}
+for (const id of ["#logo-topo", "#logo-hero"]) {
+  $(id).addEventListener("error", (ev) => { if (ev.target.getAttribute("src")) { logoRuim = ev.target.getAttribute("src"); $("#k").classList.remove("com-logo"); caber(true); } });
+  $(id).addEventListener("load", () => caber(true));
+}
+
+/* Frase sempre inteira na tela: começa no tamanho grande e diminui até caber (textos longos, logo no início). */
+let chaveCaber = "";
+function caber(forcar) {
+  const centro = $("#centro"), miolo = $("#miolo");
+  const k = [$("#frase").textContent, $("#detalhe").textContent, $("#comanda").style.display, $("#hero").className, $("#k").className, $("#pedido").className, centro.className, innerWidth, innerHeight].join("|");
+  if (!forcar && k === chaveCaber) return;
+  chaveCaber = k;
+  let t = Math.min(innerWidth * 0.085, innerHeight * 0.13);
+  const min = Math.max(20, innerHeight * 0.04);
+  centro.style.setProperty("--tam", t + "px");
+  for (let i = 0; i < 40 && t > min && (miolo.offsetHeight > centro.clientHeight || miolo.scrollWidth > centro.clientWidth + 1); i++) {
+    t = Math.max(min, t * 0.93);
+    centro.style.setProperty("--tam", t + "px");
+  }
+}
+addEventListener("resize", () => caber(true));
+
 function desenhar(e) {
-  try { falar(e); } catch {}
+  aplicarMarca(e.marca);
+  let sinal = false;
+  try { sinal = tocar(e); } catch {}
+  try { falar(e, sinal ? 450 : 0); } catch {}         // a voz entra logo depois do "plim"
+  const kq = $("#k");
+  kq.classList.toggle("inicio", e.fase === "inicio");
   const f = $("#frase");
   f.textContent = e.frase || "";
   f.className = "frase " + (e.cor || "");
   $("#detalhe").textContent = e.detalhe || "";
+  // tela inicial normal (sem aviso): logo grande + boas-vindas acima da frase
+  const heroOn = e.fase === "inicio" && !e.cor;
+  $("#hero").classList.toggle("on", heroOn);
+  kq.classList.toggle("com-hero", heroOn);
+  // número da comanda no meio da tela só DEPOIS da pesagem ("Registrado!"): nunca junto da mensagem do peso
   const c = $("#comanda");
-  c.style.display = e.comanda ? "block" : "none";
-  c.textContent = e.comanda ? "Comanda " + e.comanda : "";
-  const b = $("#barra");
-  b.classList.toggle("on", e.progresso != null);
-  $("#barra-in").style.width = Math.round((e.progresso || 0) * 100) + "%";
+  const mostraCmd = e.fase === "concluido" && e.comanda;
+  c.style.display = mostraCmd ? "block" : "none";
+  c.textContent = mostraCmd ? "Comanda " + e.comanda : "";
   const t = $("#tempo");
   t.classList.toggle("on", e.restanteS != null && e.restanteS <= 10);
   t.textContent = e.restanteS != null ? `Voltando ao início em ${e.restanteS} s` : "";
-
-  // peso embaixo: o que está na balança agora (ou o prato registrado)
-  const kg = e.fase === "retire" && e.prato ? e.prato.liquidoKg : e.pesoKg;
-  const p = $("#peso");
-  p.innerHTML = kgTxt(kg) + "<small>kg</small>";
-  p.className = "peso " + (kg ? (e.fase === "retire" ? "ok" : "") : "apagado");
-  const v = $("#valor");
-  const mostrar = e.mostrarValor && e.prato && (e.fase === "retire");
-  v.style.display = mostrar ? "block" : "none";
-  if (mostrar) v.textContent = brl(e.prato.valor);
+  desenharBalanca(e);
 
   // lista do pedido (prato + bebidas, com a foto pequena do produto quando o PDV+ tem foto)
   const linhas = [];
   if (e.prato) linhas.push([`Prato ${kgTxt(e.prato.liquidoKg)} kg`, e.prato.valor, null]);
   for (const x of e.bebidas || []) linhas.push([`${x.qtd}x ${x.nome}`, x.preco * x.qtd, x.foto || null]);
-  const temPedido = linhas.length && e.fase !== "concluido";
+  const guardada = e.comandaGuardada;
+  const temPedido = (linhas.length || guardada) && e.fase !== "concluido";
   $("#pedido").classList.toggle("on", !!temPedido || (e.fase === "concluido" && e.mostrarValor));
-  const html = linhas.map(([n, val, foto]) => `<div class="l">${foto ? `<span class="n"><img src="${esc(foto)}" alt=""><span>${esc(n)}</span></span>` : `<span>${esc(n)}</span>`}<span>${e.mostrarValor ? brl(val) : ""}</span></div>`).join("");
+  const pc = $("#ped-cmd");
+  pc.classList.toggle("on", !!guardada);
+  const pcHtml = guardada ? `<span>✓ Comanda ${esc(guardada)}</span><small>registra quando<br>o peso der o sinal</small>` : "";
+  if (pc.innerHTML !== pcHtml) pc.innerHTML = pcHtml;
+  let html = linhas.map(([n, val, foto]) => `<div class="l">${foto ? `<span class="n"><img src="${esc(foto)}" alt=""><span>${esc(n)}</span></span>` : `<span>${esc(n)}</span>`}<span>${e.mostrarValor ? brl(val) : ""}</span></div>`).join("");
+  if (guardada && !e.prato) html = `<div class="l vaz"><span>Prato: pesando…</span><span></span></div>` + html;
   if (html !== htmlLinhas) { htmlLinhas = html; $("#linhas").innerHTML = html; }   // não recria as fotos a cada atualização
   $("#total").textContent = e.mostrarValor ? brl(e.total) : "";
   desenharAdicionado(e.adicionado);
   desenharStatus(e.robo, e.balanca);
+  caber(false);
+}
+
+// Faixa da balança: peso + barra de estabilização, SEMPRE visível. Barra voltou para trás no meio da pesagem
+// (mexeram no prato) = avisa "recomeçando" por 2 s.
+let ultimoProg = 0, recomecouAte = 0, sinalVisto = null, kgPesando = 0;
+function desenharBalanca(e) {
+  const p = e.pesagem || { estado: "livre", progresso: 0, texto: "Balança pronta" };
+  const box = $("#balanca");
+  box.classList.remove("livre", "pesando", "registrado", "espera", "tara", "problema");
+  box.classList.add(p.estado);
+  const agora = performance.now();
+  if (p.estado === "pesando" && p.progresso < ultimoProg - 0.25) recomecouAte = agora + 2000;
+  if (p.estado !== "pesando") recomecouAte = 0;
+  ultimoProg = p.estado === "pesando" ? p.progresso : 0;
+  $("#bal-texto").textContent = p.estado === "pesando" && agora < recomecouAte ? "Mexeu no prato · recomeçando" : p.texto;
+  $("#bal-icone").textContent = p.estado === "registrado" ? "✓" : (p.estado === "espera" || p.estado === "tara" || p.estado === "problema") ? "!" : "";
+  $("#bal-pct").textContent = p.estado === "pesando" ? Math.round(p.progresso * 100) + "%" : "";
+  $("#barra-in").style.width = Math.round((p.estado === "registrado" ? 1 : p.progresso || 0) * 100) + "%";
+  // o "sinal": a faixa pisca em verde quando o peso registra (só o sinal; o bip da comanda não pisca)
+  if (sinalVisto === null) sinalVisto = e.som ? e.som.seq : 0;
+  else if (e.som && e.som.tipo === "sinal" && e.som.seq > sinalVisto) { sinalVisto = e.som.seq; box.classList.remove("sinal"); void box.offsetWidth; box.classList.add("sinal"); }
+  else if (e.som && e.som.seq > sinalVisto) sinalVisto = e.som.seq;
+  // peso: o que está na balança agora (ou o prato registrado). Pesando com uma leitura "instável" (sem número):
+  // fica o último peso lido, em vez de piscar 0,000
+  let kg = (e.fase === "retire" || p.estado === "registrado") && e.prato ? e.prato.liquidoKg : e.pesoKg;
+  if (p.estado === "pesando") { if (kg) kgPesando = kg; else kg = kgPesando; } else kgPesando = 0;
+  const pe = $("#peso");
+  pe.innerHTML = kgTxt(kg) + "<small>kg</small>";
+  pe.classList.toggle("apagado", !kg);
+  const v = $("#valor");
+  const mostrar = e.mostrarValor && e.prato && (e.fase === "retire");
+  v.classList.toggle("on", !!mostrar);
+  v.textContent = mostrar ? brl(e.prato.valor) : "";
 }
 
 // Produto que acabou de ser bipado: foto grande + "Adicionado!" por ~3 s, no lugar da frase (pedido do dono).
@@ -212,9 +379,11 @@ document.addEventListener("keydown", (ev) => {
   buf += ev.key; ultTecla = agora;
 });
 
-setInterval(() => { $("#relogio").textContent = new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }); }, 1000);
+const relogio = () => { $("#relogio").textContent = new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }); };
+relogio(); setInterval(relogio, 1000);
 window.aliber.aoMudar(desenhar);
-// robô lançando no PDV+ (por baixo do quiosque): por alguns segundos, ninguém bipa
+// robô lançando no PDV+ (por baixo do quiosque), modo "Aguarde": por alguns segundos, ninguém bipa. A faixa da
+// balança continua por cima (o peso e a barra nunca somem)
 window.aliber.aoVidro((ligado) => $("#espera").classList.toggle("on", ligado));
 window.aliber.estadoQuiosque().then(desenhar).catch(() => {});
 setInterval(() => window.aliber.estadoQuiosque().then(desenhar).catch(() => {}), 1000);

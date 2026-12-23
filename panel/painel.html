@@ -39,6 +39,26 @@ input.n{width:90px}
 .form label{color:var(--mut);font-weight:600}
 .form .linha{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .vazio{color:var(--mut);padding:14px}
+/* aparência do quiosque (0.3.8): prévia com as mesmas variáveis do quiosque */
+.cores{display:flex;gap:6px;flex-wrap:wrap}.cores button{width:32px;height:32px;border-radius:9px;border:2px solid #fff;box-shadow:0 0 0 1px var(--linha);cursor:pointer;padding:0}
+.cores button.on{box-shadow:0 0 0 3px var(--azul)}
+input[type=color]{width:42px;height:34px;padding:2px;cursor:pointer}
+.previa{--bg:#0f2a55;--bg2:#183f7c;--painel:#0b2147;--linha:#2b4a7d;--trilho:#071833;--destaque:#8fb4f5;--fg:#f4f7fb;--mut:#9aabc6;--placa:transparent;
+  width:min(520px,100%);aspect-ratio:16/9;border-radius:14px;overflow:hidden;background:radial-gradient(130% 95% at 50% 36%,var(--bg2) 0%,var(--bg) 64%);color:var(--fg);
+  display:grid;grid-template-rows:auto minmax(0,1fr) auto;gap:6px;padding:10px 14px 12px;box-shadow:0 6px 20px rgba(15,42,85,.25)}
+.previa .pv-topo{display:flex;justify-content:space-between;font-size:9px;color:var(--mut);font-weight:600}
+.previa .pv-meio{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;text-align:center;min-height:0}
+.previa .pv-meio img{max-height:64px;max-width:210px;object-fit:contain}
+.previa .pv-meio img.placa{background:var(--placa);padding:5px 9px;border-radius:9px}
+.previa .pv-sem{font-size:11px;color:var(--mut);border:1px dashed var(--linha);border-radius:8px;padding:6px 10px}
+.previa .pv-bv{font-size:11px;font-weight:700;color:var(--destaque)}.previa .pv-bv:empty{display:none}
+.previa .pv-frase{font-size:19px;font-weight:800;line-height:1.05;max-width:92%}
+.previa .pv-det{font-size:12px;color:var(--mut);font-weight:700}
+.previa .pv-bal{display:grid;grid-template-columns:auto 1fr;gap:12px;align-items:center;background:var(--painel);border:1px solid var(--linha);border-radius:10px;padding:6px 12px}
+.previa .pv-peso{font-weight:800;font-size:18px}.previa .pv-peso small{font-size:9px;color:var(--mut)}
+.previa .pv-rot{font-size:10px;font-weight:700;margin-bottom:4px;display:flex;justify-content:space-between}
+.previa .pv-barra{height:9px;border-radius:9px;background:var(--trilho);border:1px solid var(--linha);overflow:hidden}
+.previa .pv-barra div{height:100%;width:64%;background:var(--destaque);border-radius:9px}
 pre{background:#0f1a2b;color:#cfe0ff;padding:12px;border-radius:10px;white-space:pre-wrap;font-size:12px}
 .oculto{display:none}
 </style>
@@ -115,11 +135,26 @@ pre{background:#0f1a2b;color:#cfe0ff;padding:12px;border-radius:10px;white-space
         <label>Leitor de código</label><div class="linha"><select id="c-l-modo"><option value="teclado">Teclado (padrão do leitor)</option><option value="serial">Serial / COM virtual (recomendado)</option></select> <input id="c-l-porta" class="n" placeholder="COM3"></div>
         <label></label><div class="linha"><label><input type="checkbox" id="c-l-segurar"> Leitor em modo teclado: se o foco estiver no PDV+, a bipada vai para o quiosque (nunca é digitada no PDV+)</label></div>
       </div>
+      <h2>Aparência do quiosque</h2>
+      <div class="form">
+        <label>Logo do restaurante</label><div class="linha"><button class="b pri" id="m-escolher">Escolher logo…</button><button class="b per" id="m-remover">Tirar a logo</button><span style="color:var(--mut)">PNG (de preferência com fundo transparente) ou JPG.</span></div>
+        <label></label><div class="linha"><label><input type="checkbox" id="m-placa-on"> Cartão claro atrás da logo (para logo escura, com letras pretas ou com fundo próprio)</label></div>
+        <label>Cor da tela</label><div class="linha"><span class="cores" id="m-cores"></span><input type="color" id="m-cor-pick" title="Escolher outra cor"><button class="b" id="m-padrao">Cores da Aliber</button><span id="m-cor-txt" style="color:var(--mut)"></span></div>
+        <label>Frase de boas-vindas</label><div class="linha"><input id="c-m-boasvindas" maxlength="80" style="width:340px" placeholder="Ex.: Bem-vindo ao Galpão Gastro Beer!"><span style="color:var(--mut)">Opcional: aparece embaixo da logo, na tela inicial.</span></div>
+        <label>Prévia</label><div class="linha"><div class="previa" id="m-previa">
+          <div class="pv-topo"><span>Seu restaurante</span><span>12:30</span></div>
+          <div class="pv-meio"><img id="pv-logo" alt="" class="oculto"><span class="pv-sem" id="pv-semlogo">sem logo</span><div class="pv-bv" id="pv-bv"></div><div class="pv-frase">Coloque seu prato na balança e aguarde o sinal</div><div class="pv-det">ou bipe sua bebida</div></div>
+          <div class="pv-bal"><span class="pv-peso">0,452<small>kg</small></span><div><div class="pv-rot"><span>Pesando… aguarde o sinal</span><span>64%</span></div><div class="pv-barra"><div></div></div></div></div>
+        </div></div>
+        <label></label><div class="linha"><span id="m-msg" style="color:var(--mut)">A logo e a cor só vão para o quiosque depois de "Salvar configurações".</span></div>
+        <input type="hidden" id="c-m-logo"><input type="hidden" id="c-m-cor"><input type="hidden" id="c-m-placa"><input type="hidden" id="c-m-cores">
+      </div>
       <h2>Voz do quiosque</h2>
       <div class="form">
         <label>Falar as instruções</label><div class="linha"><label><input type="checkbox" id="c-v-ligada"> O quiosque fala ("Peso registrado. Retire o prato e bipe sua comanda", "Comanda 16 registrada"...)</label></div>
         <label>Volume (0 a 100) / velocidade</label><div class="linha"><input id="c-v-volume" class="n"> <select id="c-v-velocidade"><option value="0.85">Devagar</option><option value="1">Normal</option><option value="1.15">Rápida</option></select> <button class="b" id="c-v-testar">Testar voz</button></div>
         <label></label><div class="linha"><span id="c-v-msg" style="color:var(--mut)"></span></div>
+        <label>Sinal sonoro</label><div class="linha"><label><input type="checkbox" id="c-v-sinal"> Tocar um "plim" quando o peso registrar (a tela pede "aguarde o sinal")</label> <button class="b" id="c-v-sinal-ouvir">Ouvir o sinal</button></div>
       </div>
       <p><button class="b pri" id="c-salvar">Salvar configurações</button> <span id="c-msg"></span></p>
       <h2>Versão</h2>

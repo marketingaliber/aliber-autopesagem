@@ -174,8 +174,63 @@ const CAMPOS = [
   ["c-p-estabilidadeMs", "prato.estabilidadeMs", "num"], ["c-p-toleranciaGramas", "prato.toleranciaGramas", "num"],
   ["c-f-inatividadeS", "fluxo.inatividadeS", "num"], ["c-f-comandaMaxDigitos", "fluxo.comandaMaxDigitos", "num"], ["c-f-comandaPrefixo", "fluxo.comandaPrefixo"], ["c-f-ean8", "fluxo.aceitarEan8", "bool"],
   ["c-l-modo", "leitor.modo"], ["c-l-porta", "leitor.porta"], ["c-l-segurar", "leitor.segurarBipadas", "bool"],
-  ["c-v-ligada", "voz.ligada", "bool"], ["c-v-volume", "voz.volume", "num"], ["c-v-velocidade", "voz.velocidade", "num"],
+  ["c-v-ligada", "voz.ligada", "bool"], ["c-v-volume", "voz.volume", "num"], ["c-v-velocidade", "voz.velocidade", "num"], ["c-v-sinal", "voz.sinal", "bool"],
+  ["c-m-logo", "marca.logo"], ["c-m-cor", "marca.cor"], ["c-m-placa", "marca.placa"], ["c-m-cores", "marca.cores"], ["c-m-boasvindas", "marca.boasvindas"],
 ];
+
+/* ---------- aparência do quiosque (0.3.8): logo do restaurante e cor da tela ---------- */
+let dadosLogo = null;                       // a logo (imagem) para a prévia
+let placaDetectada = "";                    // cor do cartão que a logo pede (fundo dela, ou branco)
+async function desenharMarca() {
+  const cor = $("#c-m-cor").value.trim(), placa = $("#c-m-placa").value.trim();
+  const pv = $("#m-previa");
+  const tema = cor ? await A.temaMarca(cor).catch(() => null) : null;
+  pv.removeAttribute("style");
+  if (tema) for (const [k, v] of Object.entries(tema)) pv.style.setProperty(k, v);
+  pv.style.setProperty("--placa", placa || "transparent");
+  const img = $("#pv-logo");
+  if (dadosLogo) { img.src = dadosLogo; img.classList.remove("oculto"); img.classList.toggle("placa", !!placa); $("#pv-semlogo").classList.add("oculto"); }
+  else { img.removeAttribute("src"); img.classList.add("oculto"); $("#pv-semlogo").classList.remove("oculto"); }
+  $("#m-placa-on").checked = !!placa; $("#m-placa-on").disabled = !dadosLogo;
+  $("#pv-bv").textContent = $("#c-m-boasvindas").value.trim();
+  if (/^#[0-9a-f]{6}$/i.test(cor)) $("#m-cor-pick").value = cor;
+  const cores = $("#c-m-cores").value.split(",").filter((h) => /^#[0-9a-f]{6}$/i.test(h));
+  $("#m-cores").innerHTML = cores.map((h) => `<button type="button" data-cor="${esc(h)}" title="Usar esta cor da logo" style="background:${esc(h)}" class="${h.toLowerCase() === cor.toLowerCase() ? "on" : ""}"></button>`).join("");
+  $("#m-cor-txt").textContent = cor ? (cores.some((h) => h.toLowerCase() === cor.toLowerCase()) ? "cor da logo" : "cor escolhida") : "cores da Aliber";
+}
+$("#m-escolher").addEventListener("click", async () => {
+  const msg = $("#m-msg");
+  try {
+    msg.textContent = "Abrindo…";
+    const r = await A.escolherLogo(chave);
+    if (!r) { msg.textContent = 'A logo e a cor só vão para o quiosque depois de "Salvar configurações".'; return; }
+    dadosLogo = r.dados; placaDetectada = r.placa || "";
+    $("#c-m-logo").value = r.arquivo; $("#c-m-placa").value = r.placa || ""; $("#c-m-cores").value = (r.cores || []).join(",");
+    if (r.cor) $("#c-m-cor").value = r.cor;
+    msg.textContent = `Logo lida${r.cores?.length ? ` (${r.cores.length} cor${r.cores.length > 1 ? "es" : ""})` : ""}. Confira a prévia, troque a cor se quiser e clique em "Salvar configurações".`;
+    await desenharMarca();
+  } catch (e) { msg.textContent = e.message; }
+});
+$("#m-remover").addEventListener("click", () => { dadosLogo = null; $("#c-m-logo").value = ""; $("#c-m-placa").value = ""; $("#c-m-cores").value = ""; $("#m-msg").textContent = 'Sem logo. Clique em "Salvar configurações" para valer no quiosque.'; desenharMarca(); });
+$("#m-placa-on").addEventListener("change", () => { $("#c-m-placa").value = $("#m-placa-on").checked ? (placaDetectada || "#ffffff") : ""; desenharMarca(); });
+$("#m-padrao").addEventListener("click", () => { $("#c-m-cor").value = ""; desenharMarca(); });
+$("#m-cor-pick").addEventListener("input", () => { $("#c-m-cor").value = $("#m-cor-pick").value; desenharMarca(); });
+$("#m-cores").addEventListener("click", (e) => { const b = e.target.closest("[data-cor]"); if (b) { $("#c-m-cor").value = b.dataset.cor; desenharMarca(); } });
+$("#c-m-boasvindas").addEventListener("input", () => { $("#pv-bv").textContent = $("#c-m-boasvindas").value.trim(); });
+
+// "Ouvir o sinal": o mesmo "plim" que o quiosque toca quando o peso registra
+$("#c-v-sinal-ouvir").addEventListener("click", () => {
+  try {
+    const ctx = new AudioContext(), vol = Math.max(0, Math.min(1, Number($("#c-v-volume").value || 100) / 100)) * 0.32;
+    for (const [freq, ini, dur] of [[880, 0, 0.14], [1318.5, 0.12, 0.3]]) {
+      const o = ctx.createOscillator(), g = ctx.createGain(), t0 = ctx.currentTime + ini;
+      o.type = "sine"; o.frequency.value = freq;
+      g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(Math.max(0.0002, vol), t0 + 0.015); g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+      o.connect(g).connect(ctx.destination); o.start(t0); o.stop(t0 + dur + 0.03);
+    }
+    setTimeout(() => ctx.close().catch(() => {}), 1200);
+  } catch (e) { alert(e.message); }
+});
 
 // Testar voz: fala aqui no painel com a mesma voz que o quiosque usa (voz do Windows em português)
 function vozPt() {
@@ -214,6 +269,9 @@ async function carregarConfig() {
   const c = await A.config(chave);
   for (const [id, k, t] of CAMPOS) { const el = $("#" + id); if (t === "bool") el.checked = !!pegar(c, k); else if (id !== "c-b-porta") el.value = pegar(c, k) ?? ""; }
   await portas(c.balanca.porta);
+  dadosLogo = await A.logoAtual(chave).catch(() => null);
+  placaDetectada = c.marca?.placa || "";
+  desenharMarca().catch(() => {});
   carregarVersoes();
 }
 

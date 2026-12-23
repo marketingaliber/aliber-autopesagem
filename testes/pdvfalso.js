@@ -168,6 +168,8 @@ export class PdvFalso {
       // semZeros = PDV+ que NÃO aceitasse zeros na frente (para testar a reserva do robô)
       const n = /^\d+$/.test(this.campo) && !(this.semZeros && /^0/.test(this.campo)) ? Number(this.campo) : NaN;
       if (!this.comandas.has(n)) return this.aviso("Comanda não encontrada.");
+      // emOutroAparelho: { [n]: vezes } = a comanda está aberta no caixa/garçom (base centralizada) nas próximas N vezes
+      if (this.emOutroAparelho?.[n] > 0) { this.emOutroAparelho[n]--; this.campo = ""; return this.aviso("Esta comanda está sendo utilizada em outro dispositivo."); }
       this.tela = "comanda"; this.numero = n; this.itens = []; this.busca = { aberta: false, texto: "" }; this.campo = "";
       (this.abertas ||= []).push(n);      // quais comandas foram abertas (teste das comandas)
       this.carregandoRestante = this.carregando || 0; this.entrandoRestante = this.entrando || 0; return;
@@ -239,7 +241,13 @@ export class PdvFalso {
 
   /** Salvar: com usuários no PDV+ (Galpão 17/12) pergunta o atendente antes de gravar. */
   salvar() { if (this.atendentes?.length) { this.tela = "atendente"; return; } this.gravar(); }
-  gravar() { (this.salvos[this.numero] ||= []).push(...this.itens); this.itens = []; this.tela = "lista"; this.foco = null; }
+  gravar() {
+    // conflitoAoSalvar: N vezes o PDV+ NÃO grava e avisa (comanda mexida em outro aparelho); a comanda continua na tela
+    if (this.conflitoAoSalvar > 0) { this.conflitoAoSalvar--; this.tela = "comanda"; return this.aviso("Não foi possível salvar. A comanda foi alterada em outro dispositivo."); }
+    (this.salvos[this.numero] ||= []).push(...this.itens); this.itens = []; this.tela = "lista"; this.foco = null;
+    // gravaEAvisa: grava e mostra um aviso por cima da lista (o robô não sabe pela tela se gravou)
+    if (this.gravaEAvisa > 0) { this.gravaEAvisa--; this.aviso("Comanda sincronizada com outro dispositivo."); }
+  }
 
   /** Ajudante falso com a mesma interface do AjudanteTela. */
   ajudante() {

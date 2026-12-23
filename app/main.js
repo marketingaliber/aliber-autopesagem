@@ -5,7 +5,7 @@
 //     "digita" aqui; as teclas são lidas pelo processo principal (o cliente não precisa clicar em nada).
 //   - PAINEL: para o atendente (pedidos, pendentes, robô) e para o técnico (configurações, versão, com senha).
 //     Abre pelo ícone perto do relógio ou com Ctrl+Shift+P no quiosque.
-import { app, BrowserWindow, ipcMain, dialog, shell, Menu, Tray, net, screen, globalShortcut } from "electron";
+import { app, BrowserWindow, ipcMain, dialog, shell, Menu, Tray, net, screen, globalShortcut, nativeImage } from "electron";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import fs from "node:fs";
@@ -15,6 +15,7 @@ import { listarPortas } from "../core/balanca.js";
 import { procurarBancos } from "../core/pdv.js";
 import { entrar as entrarTecnico, conferir as conferirTecnico } from "../core/tecnico.js";
 import { listarVersoes, urlInstalador } from "../core/versoes.js";
+import { temaDaCor } from "../core/cores.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ICONE = path.join(here, "assets", "icon.png");
@@ -258,6 +259,46 @@ function canal(nome, fn) {
   });
 }
 
+/*
+ * LOGO DO RESTAURANTE (0.3.8): abre a imagem (PNG ou JPG) com o leitor de imagens do Electron, reduz para até
+ * 640 px (é o que o quiosque mostra) e tira uma versão pequena (~100 px) para ler as cores. O formato dos pixels
+ * do toBitmap() muda conforme o computador (BGRA/RGBA, alfa pré-multiplicado ou não): uma imagem de 2 pixels
+ * conhecida (vermelho opaco + azul 50%) diz qual é, uma vez só.
+ */
+let formatoBitmap = null;
+function lerFormatoBitmap() {
+  if (formatoBitmap) return formatoBitmap;
+  const teste = nativeImage.createFromBuffer(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAADklEQVR4nGP4z8AAQg0AD3oDfnfpf5cAAAAASUVORK5CYII=", "base64"));
+  const b = teste.toBitmap();
+  const bgra = b.length >= 8 && b[2] > b[0];                     // vermelho no 3º byte = BGRA
+  const azul = bgra ? b[4] : b[6];
+  formatoBitmap = { bgra, premultiplicado: b.length >= 8 && azul < 200 };
+  return formatoBitmap;
+}
+function rgbaDe(bmp) {
+  const { bgra, premultiplicado } = lerFormatoBitmap();
+  const out = Buffer.alloc(bmp.length);
+  for (let i = 0; i < bmp.length; i += 4) {
+    let r = bgra ? bmp[i + 2] : bmp[i], g = bmp[i + 1], b = bgra ? bmp[i] : bmp[i + 2];
+    const a = bmp[i + 3];
+    if (premultiplicado && a > 0 && a < 255) { r = Math.min(255, (r * 255) / a); g = Math.min(255, (g * 255) / a); b = Math.min(255, (b * 255) / a); }
+    out[i] = r; out[i + 1] = g; out[i + 2] = b; out[i + 3] = a;
+  }
+  return out;
+}
+function lerLogo(arquivo) {
+  if (fs.statSync(arquivo).size > 20 * 1024 * 1024) throw new Error("Imagem muito grande (máximo 20 MB).");
+  let img = nativeImage.createFromPath(arquivo);
+  if (img.isEmpty()) throw new Error("Não consegui abrir esta imagem. Use um arquivo PNG ou JPG.");
+  const { width, height } = img.getSize();
+  const f = Math.min(1, 640 / Math.max(width, height));
+  if (f < 1) img = img.resize({ width: Math.max(1, Math.round(width * f)), height: Math.max(1, Math.round(height * f)), quality: "best" });
+  const t = img.getSize(), fp = Math.min(1, 100 / Math.max(t.width, t.height));
+  const peq = fp < 1 ? img.resize({ width: Math.max(1, Math.round(t.width * fp)), height: Math.max(1, Math.round(t.height * fp)), quality: "good" }) : img;
+  const sp = peq.getSize();
+  return { png: img.toPNG(), px: rgbaDe(peq.toBitmap()), w: sp.width, h: sp.height };
+}
+
 // abrir o atalho com o programa já rodando (ex.: quiosque fechado, programa na bandeja): volta o quiosque
 app.on("second-instance", () => voltarAoQuiosque());
 
@@ -319,6 +360,14 @@ app.whenReady().then(() => {
       });
       if (fs.existsSync(zip)) { fs.rmSync(dir, { recursive: true, force: true }); arquivo = zip; }
     }
+    // cópia em <dados>\relatorios (os 10 últimos): se o da Área de Trabalho for apagado, ainda dá para mandar (23/12)
+    try {
+      const copias = path.join(srv.pasta, "relatorios");
+      fs.mkdirSync(copias, { recursive: true });
+      if (fs.statSync(arquivo).isFile()) fs.copyFileSync(arquivo, path.join(copias, path.basename(arquivo)));
+      const velhos = fs.readdirSync(copias).filter((n) => /^Relatorio-Autopesagem-.*\.zip$/.test(n)).sort().reverse().slice(10);
+      for (const n of velhos) fs.rmSync(path.join(copias, n), { force: true });
+    } catch {}
     shell.showItemInFolder(arquivo);
     return arquivo;
   });
@@ -339,6 +388,17 @@ app.whenReady().then(() => {
     const r = await dialog.showOpenDialog(painel, { title: "Pasta do PDV+", defaultPath: atual || "C:\\", properties: ["openDirectory"] });
     return r.canceled ? null : r.filePaths[0];
   });
+  // aparência do quiosque (0.3.8): logo do restaurante e cor da tela
+  canal("marca:escolherLogo", async (chave) => {
+    conferirTecnico(chave);
+    // ALIBER_LOGO_TESTE: só nos testes automáticos (testes/electron-marca.cjs), no lugar da janela de escolher arquivo
+    const teste = process.env.ALIBER_DEV && process.env.ALIBER_LOGO_TESTE;
+    const r = teste ? { canceled: false, filePaths: [teste] } : await dialog.showOpenDialog(painel, { title: "Logo do restaurante", properties: ["openFile"], filters: [{ name: "Imagem (PNG ou JPG)", extensions: ["png", "jpg", "jpeg"] }] });
+    if (r.canceled || !r.filePaths[0]) return null;
+    return srv.prepararLogo(lerLogo(r.filePaths[0]));
+  });
+  canal("marca:logoAtual", (chave) => { conferirTecnico(chave); return srv.logoAtual(); });
+  canal("marca:tema", (cor) => temaDaCor(cor));
   canal("pasta:abrirDados", () => shell.openPath(srv.fila.arquivo.replace(/fila\.json$/, "")));
   canal("versoes:listar", async (chave) => {
     conferirTecnico(chave);

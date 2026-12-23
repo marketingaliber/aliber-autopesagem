@@ -11,7 +11,11 @@ export const PADRAO = {
   produtoKg: "",            // código do produto do self-service (por quilo) no PDV+
   mostrarValor: true,
   // 0.3.3: o quiosque fala as instruções (voz do Windows em português); volume 0-100, velocidade 0.8-1.3
-  voz: { ligada: true, volume: 100, velocidade: 1 },
+  // 0.3.8: sinal = som curto quando o peso registra (a tela diz "aguarde o sinal"); usa o volume da voz
+  voz: { ligada: true, volume: 100, velocidade: 1, sinal: true },
+  // 0.3.8: logo do restaurante (<dados>\marca\logo-<hash>.png) e a cor da tela; cor "" = cores da Aliber.
+  // placa = cartão atrás da logo (logo com fundo próprio ou desenho escuro); boasvindas = frase na tela inicial
+  marca: { logo: "", cor: "", placa: "", boasvindas: "", cores: "" },   // cores: as cores lidas da logo (para o Técnico)
   balanca: { ativa: true, origem: "serial", porta: "COM1", baud: 9600, dataBits: 8, paridade: "None", stopBits: "One",
     protocolo: "auto", intervaloMs: 300, casasDecimais: 3, capacidadeKg: 15 },
   prato: { ...PADRAO_PRATO },

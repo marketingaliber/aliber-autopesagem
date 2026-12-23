@@ -15,6 +15,7 @@ não programa: explique em português simples, com passo a passo, e entregue sem
 
 ## Fluxo (core/fluxo.js) — a comanda SEMPRE fecha o pedido
 - prato > comanda; prato > bebidas > comanda; bebida > comanda (tela inicial aceita bebida).
+- Faixa da balança (peso + barra de estabilização) SEMPRE na tela (0.3.7); nada de comanda na frase da pesagem.
 - Eventos: colocar prato, retirar prato, bipar comanda, bipar bebida, inatividade (`fluxo.inatividadeS`).
 - Comanda bipada antes de tudo: recusa (ou mostra a situação do pedido recente dela). Comanda com o prato ainda na
   balança: conclui NA HORA e o prato fica travado até sair (0.3.0).
@@ -408,6 +409,55 @@ não programa: explique em português simples, com passo a passo, e entregue sem
   - Visto no mesmo relatório (sem mudança no programa): o cliente da 45 bipou "045" de novo às 12:28:10 (pedido
     dela "sendo lançado") e um prato de 0,562 kg pesou às 12:28:13; a comanda 46 bipada às 12:28:36 fechou esse
     prato (46 ficou com 0,562 + 0,388). Pode ser o 2º prato da 45 (comanda antes do prato não fica guardada).
+
+- 0.3.7 (23/12, Galpão: "a mesma comanda aberta em mais de um lugar, deu erro no PDV+ e o robô travou"; o relatório
+  .zip foi apagado e não veio — o texto exato do aviso do PDV+ ainda NÃO foi visto; pedir um relatório novo):
+  - `reconhecer`: qualquer aviso "Ops!"/"Atenção" com OK vira tela "aviso" com `texto` (linhas entre o título e o OK;
+    antes um aviso desconhecido passava despercebido e a tela era lida como comanda/lista). `avisoDeOutroAparelho`
+    (padrão largo: outro dispositivo/aparelho/terminal, em uso, sendo utilizada/editada/alterada, bloqueada,
+    sincroniz, versão...) = aviso "outro-aparelho".
+  - Ao ABRIR: "outro-aparelho" = fecha, sai sem salvar e ErroRobo nadaLancado SEM pausar (os outros pedidos seguem;
+    esse repete 30 s, 30 s, 2 min, 5 min). Trilha `comanda-em-outro-aparelho` + foto. Aviso na busca: mensagem com o
+    texto do PDV+. Ao SALVAR: aviso (`avisoAoSalvar`) = guarda o texto + foto, fecha e para como dúvida.
+  - DÚVIDA RESOLVIDA PELO BANCO (`Robo.resolverDuvida`, antes de travar): `conferencia.depois(item, antes,
+    { limiteMs: 6000 })`. Gravou tudo = "conferido" (registro `duvida-resolvida`) e `executor.limpar()` fecha o que
+    ficou; NADA novo na comanda (e o banco foi lido: `semLeitura` nunca conta) + `limpar()` voltou para a lista =
+    erro seguro que repete sozinho (registro `duvida-desfeita`); parte gravada, banco ilegível ou não sai da comanda =
+    dúvida + pausa como antes. Só vale porque item nenhum entra antes do TÍTULO da comanda certa ser conferido.
+    Depois de um lançamento "ok" em que o banco não mostra nada continua dúvida (conservador).
+  - Relatório: cópia dos 10 últimos .zip em <dados>\relatorios (%APPDATA%\Aliber Autopesagem\relatorios).
+  - PdvFalso `emOutroAparelho` {n: vezes}, `conflitoAoSalvar` (não grava + aviso), `gravaEAvisa` (grava + aviso);
+    backtest com as três (sem violação).
+  - Recusa do PDV+ (`ErroRobo.causa = "pdv"`: outro aparelho, aviso ao salvar) NÃO liga `forcarAguarde` (a tela
+    "Aguarde" só cobriria o quiosque; o problema não é tecla/clique perdido).
+  - FAIXA DA BALANÇA SEMPRE NA TELA (pedido do dono, mesmo dia: "a barrinha da estabilização some ao bipar a comanda"):
+    embaixo do quiosque, peso + barra + valor, em TODOS os momentos (por cima até da tela "Aguarde"). Antes a barra só
+    existia na fase "pesando", o trilho vazio (#16233a no fundo #0f2a55) era quase invisível — barra que voltava a 0
+    (mão no prato ao bipar) parecia sumir — e a comanda bipada no meio virava "Comanda N recebida / Aguarde o peso
+    estabilizar" no lugar da frase. `Fluxo.pesagem()` → `estado().pesagem` {estado: livre|pesando|registrado|espera|
+    tara|problema, progresso, texto}. Frases: início "Coloque seu prato na balança e aguarde o sinal" / "ou bipe sua
+    bebida"; pesando "Aguarde o sinal" / "Não toque no prato". Comanda no meio da pesagem: frase NÃO muda, sem
+    aviso e sem voz; fica em `comandaGuardada` (quadro "Seu pedido": "✓ Comanda N · registra quando o peso der o
+    sinal") + bip curto. Número da comanda no meio da tela só no "Registrado!". Barra que volta > 25% = "Mexeu no
+    prato · recomeçando" (2 s, na tela). Backtest: VIOLAÇÃO se a faixa some na pesagem ou a frase da comanda aparece nela.
+  - SINAL: `Fluxo.soar("sinal"|"bip")` → `estado().som` {seq, tipo}; a tela toca por WebAudio ("plim" de 2 tons no
+    registro do peso, faixa pisca em verde; a voz entra 450 ms depois). `voz.sinal` (Técnico > Voz > "Sinal sonoro",
+    botão "Ouvir o sinal"), volume da voz.
+  - LOGO E CORES DO RESTAURANTE (pedido do dono): Técnico > "Aparência do quiosque": Escolher logo (PNG/JPG;
+    main.js `lerLogo` com nativeImage: até 640 px + versão ~100 px; formato do toBitmap descoberto com um PNG de 2
+    pixels — BGRA/RGBA, alfa pré-multiplicado), `Servico.prepararLogo` grava <dados>\marca\logo-<sha1 10>.png e lê
+    as cores (`core/cores.js extrairPaleta`: fundo da borda do JPG ignorado, cores vivas primeiro), cor sugerida =
+    1ª; quadradinhos com as cores da logo + seletor de cor + "Cores da Aliber"; "Cartão claro atrás da logo"
+    (`placa`: automático = fundo próprio do JPG ou branco se ≥ 6% do desenho é escuro; o técnico liga/desliga
+    vendo a prévia); frase de boas-vindas. Só vale depois de "Salvar configurações" (config `marca` {logo, cor,
+    placa, boasvindas, cores}); logos velhas saem da pasta. `temaDaCor(cor)`: fundo escuro no tom da cor
+    (L 11%), destaque com contraste ≥ 4,5 no fundo, cinza/preto/branco = grafite; verde/amarelo/vermelho continuam
+    ok/aviso/erro. Quiosque: `e.marca` {logo (file://), placa, boasvindas, tema} → variáveis CSS; logo grande + boas-
+    vindas na tela inicial, pequena no topo nas outras, "Aliber Autopesagem" discreto ao lado do relógio. Frase
+    encolhe até caber (`caber()`), testado em 1024x768, 1366x768 e 1920x1080.
+    Teste visual: `testes/electron-marca.cjs` (cópia do app com outra senha de técnico; `ALIBER_LOGO_TESTE` no lugar
+    da janela de escolher arquivo, só com ALIBER_DEV). Electron está em /home/claude/marketingaliber/
+    aliber-autopesagem/node_modules (NODE_PATH com o playwright de /opt/npm-tools).
 
 ## Testes
 - `node testes/rodar.js` (fluxo, fila, robô, balança, leitor; banco real com `BANCO_PDV=/caminho/navi_db.db`).

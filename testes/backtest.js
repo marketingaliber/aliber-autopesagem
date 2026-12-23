@@ -222,6 +222,10 @@ export function simularQuiosque(semente, { fila = null, espiar = null } = {}) {
       const e = fluxo.tick();
       ultimoEstado = e;
       if (espiar) espiar(agora - BASE, e, { naBalanca, sit: fluxo.sit, acoes: devidas });
+      // 0.3.8 (pedido do dono): a faixa da balança existe SEMPRE; pesando = barra de pesagem (nunca some com comanda)
+      if (!e.pesagem) v.push(`faixa da balança sem estado (t=${((agora - BASE) / 1000).toFixed(1)} s)`);
+      else if (e.fase === "pesando" && !["pesando", "problema", "tara"].includes(e.pesagem.estado)) v.push(`barra da pesagem sumiu durante a pesagem: ${e.pesagem.estado} (t=${((agora - BASE) / 1000).toFixed(1)} s)`);
+      else if (e.fase === "pesando" && /^Comanda \d+ (recebida|registrada)/.test(e.frase)) v.push(`mensagem da comanda misturada com a pesagem: "${e.frase}"`);
       // quiosque parado em "pesando" por muito tempo com a balança vazia = travado
       if (e.fase === "pesando" && !naBalanca) { travou.desde ??= agora; if (agora - travou.desde > 15000) { v.push(`quiosque preso em "pesando" com a balança vazia (t=${((agora - BASE) / 1000).toFixed(1)} s)`); travou.desde = Infinity; } }
       else if (travou.desde !== Infinity) travou.desde = null;
@@ -308,6 +312,11 @@ function pdvComManias(S, semente, comandas, { leve = false } = {}) {
   liga("campoIlegivel", 0.25, () => { pdv.campoIlegivel = true; });
   // Galpão 17/12 (comanda 45): o OCR lê OUTRO dígito no campo, sempre igual ("45|" = "431")
   liga("campoTroca", 0.15, () => { pdv.campoTroca = S.pick([{ 5: "3" }, { 8: "3" }, { 6: "5" }, { 4: "1" }]); });
+  // Galpão 23/12: a mesma comanda aberta em outro aparelho (base centralizada) — ao abrir, ou ao salvar (não grava e
+  // avisa), ou grava e avisa por cima da lista
+  liga("emOutroAparelho", 0.12, () => { pdv.emOutroAparelho = Object.fromEntries([...pdv.comandas].map((n) => [n, S.int(1, 2)])); });
+  liga("conflitoAoSalvar", 0.12, () => { pdv.conflitoAoSalvar = S.int(1, 2); });
+  liga("gravaEAvisa", 0.1, () => { pdv.gravaEAvisa = S.int(1, 2); });
   // lançamento em segundo plano: o quiosque por cima pega o clique de verdade
   liga("quiosquePorCima", 0.6, () => { pdv.quiosquePorCima = true; });
   // Galpão 17/12: o PDV+ pergunta "Selecione o atendente" no Salvar (nome lido com letra trocada às vezes)

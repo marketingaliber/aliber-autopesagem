@@ -122,6 +122,15 @@ export class Fluxo {
     this.falaSeq = (this.falaSeq || 0) + 1;
     this.fala = { seq: this.falaSeq, texto: t, em: agora };
   }
+
+  /**
+   * SINAL SONORO (0.3.8): "sinal" = o peso registrou (a tela pede "aguarde o sinal"); "bip" = comanda recebida com o
+   * peso ainda estabilizando (confirma a leitura sem trocar a mensagem da pesagem). Quem toca é a tela do quiosque.
+   */
+  soar(tipo) {
+    this.somSeq = (this.somSeq || 0) + 1;
+    this.som = { seq: this.somSeq, tipo };
+  }
   temAlgo() { return !!(this.pedido.prato || this.pedido.bebidas.length); }
 
   /** Chamar a cada leitura da balança e a cada ~250 ms. */
@@ -203,6 +212,7 @@ export class Fluxo {
     const c = this.prato.capturar();
     this.pedido.prato = { liquidoKg: c.liquidoKg, brutoKg: c.brutoKg, codigo: p.codigo, nome: p.nome, precoKg: p.preco, valor: r2(c.liquidoKg * p.preco), em: c.em };
     this.registrar("prato", this.pedido.prato);
+    this.soar("sinal");
     this.fase = "retire";
     if (this.aviso?.soNaFase === "pesando") this.aviso = null;
     this.tocar();
@@ -259,8 +269,16 @@ export class Fluxo {
       if (existe === false) { this.avisar(`Comanda ${c.numero} não encontrada`, "Confira o cartão ou chame um atendente.", "erro"); return this.estado(); }
       this.pedido.comanda = c.numero;
       this.registrar("comanda", c.numero);
-      // bipou enquanto o peso estabilizava: guarda a comanda; o pedido fecha quando o prato for registrado
-      if (pesando) { this.pedido.bebidasNaComanda = this.pedido.bebidas.reduce((t, b) => t + b.qtd, 0); this.avisar(`Comanda ${c.numero} recebida`, "Aguarde o peso estabilizar e retire o prato.", "ok", { soNaFase: "pesando" }); return this.estado(); }
+      // bipou enquanto o peso estabilizava: guarda a comanda; o pedido fecha quando o prato for registrado.
+      // 0.3.8 (pedido do dono): a mensagem da pesagem ("Aguarde o sinal" + barra) NÃO muda e nada de comanda se
+      // mistura com ela: a comanda aparece só no quadro "Seu pedido" (comandaGuardada) e um bip confirma a leitura.
+      // Antes virava "Comanda N recebida / Aguarde o peso estabilizar..." no lugar da frase da pesagem.
+      if (pesando) {
+        this.pedido.bebidasNaComanda = this.pedido.bebidas.reduce((t, b) => t + b.qtd, 0);
+        if (this.aviso && !this.aviso.soNaFase) this.aviso = null;     // aviso de antes (ex.: bipe errado) já foi atendido
+        this.soar("bip");
+        return this.estado();
+      }
       // fecha NA HORA, mesmo com o prato ainda na balança (ele fica travado até sair). Antes esperava o prato sair
       // e, nesse meio tempo, a bebida bipada pelo próximo da fila entrava na comanda de quem já tinha bipado
       // (backtest de 10/12, semente 186)
@@ -324,14 +342,17 @@ export class Fluxo {
       restanteS: (this.fase === "retire" || this.fase === "comanda") ? Math.max(0, Math.ceil(this.cfg.inatividadeS - (this.agora() - this.ultimaAtividade) / 1000)) : null,
       ...(this.bloqueadoDesde ? { restanteS: Math.max(0, Math.ceil((this.cfg.bloqueioS ?? 8) - (this.agora() - this.bloqueadoDesde) / 1000)) } : {}),
       adicionado: null,
+      // comanda bipada com o peso estabilizando: fica guardada e aparece só no quadro "Seu pedido"
+      comandaGuardada: this.fase === "pesando" && ped.comanda ? ped.comanda : null,
+      pesagem: this.pesagem(s),
     };
     switch (this.fase) {
       case "inicio":
-        out.frase = "Coloque seu prato na balança"; out.detalhe = "ou bipe sua bebida";
+        out.frase = "Coloque seu prato na balança e aguarde o sinal"; out.detalhe = "ou bipe sua bebida";
         // prato que já foi registrado continua em cima (ex.: virou pendente, ou o programa reabriu com ele lá)
         if (s.estado === "travada" && !s.vazia) { out.cor = "aviso"; out.frase = "Retire o prato da balança"; out.detalhe = "Este prato já foi registrado"; }
         break;
-      case "pesando": out.frase = "Aguarde o peso estabilizar"; out.detalhe = "Não toque no prato"; out.progresso = s.progresso || 0; break;
+      case "pesando": out.frase = "Aguarde o sinal"; out.detalhe = "Não toque no prato"; out.progresso = s.progresso || 0; break;
       case "retire":
         out.cor = "ok"; out.frase = "Retire o prato";
         out.detalhe = ped.comanda ? `para registrar na comanda ${ped.comanda}` : "Depois bipe a bebida (se quiser) e a comanda";
@@ -345,7 +366,10 @@ export class Fluxo {
           out.detalhe = `O prato de ${String(ped.prato.liquidoKg.toFixed(3)).replace(".", ",")} kg é seu? Bipe a comanda. Não é? Aguarde, já vamos pesar o seu.`;
         }
         break;
-      case "concluido": out.cor = "ok"; out.frase = "Registrado!"; out.comanda = this.concluido.comanda; out.total = this.concluido.total; out.detalhe = "Bom apetite"; break;
+      case "concluido":
+        out.cor = "ok"; out.frase = "Registrado!"; out.comanda = this.concluido.comanda; out.total = this.concluido.total;
+        out.detalhe = s.estado === "travada" && !s.vazia ? "Retire o prato. Bom apetite!" : "Bom apetite";
+        break;
     }
     if (s.estado === "problema" && this.fase !== "concluido") { out.cor = "erro"; out.frase = "Chame um atendente"; out.detalhe = s.problema; }
     else if (s.estado === "tara" && this.fase !== "concluido") { out.cor = "aviso"; out.frase = "Balança fora do zero"; out.detalhe = "Retire tudo da balança e aperte ZERAR"; }
@@ -357,7 +381,23 @@ export class Fluxo {
       out.adicionado = { seq: a.seq, codigo: a.codigo, nome: a.nome, qtd: a.qtd };
     }
     out.fala = this.fala ? { seq: this.fala.seq, texto: this.fala.texto } : null;
+    out.som = this.som ? { seq: this.som.seq, tipo: this.som.tipo } : null;
     return out;
+  }
+
+  /**
+   * BALANÇA NA TELA (0.3.8, pedido do dono): a faixa de baixo do quiosque com o peso e a barra de estabilização
+   * aparece O TEMPO TODO (antes a barra só existia na fase "pesando", sumia com aviso/comanda e o trilho vazio era
+   * quase invisível). Só diz como está a pesagem; o que fazer com a comanda fica na frase do meio.
+   *   livre | pesando (progresso) | registrado (o "sinal") | espera (prato anterior sem comanda) | tara | problema
+   */
+  pesagem(s = this.sit || { estado: "vazia" }) {
+    if (s.estado === "problema") return { estado: "problema", progresso: 0, texto: s.problema || "Balança com problema" };
+    if (s.estado === "tara") return { estado: "tara", progresso: 0, texto: "Balança fora do zero" };
+    if (this.bloqueadoDesde) return { estado: "espera", progresso: 0, texto: "Aguarde: prato anterior sem comanda" };
+    if (this.fase === "pesando") return { estado: "pesando", progresso: Math.max(0, Math.min(1, s.progresso || 0)), texto: "Pesando… aguarde o sinal" };
+    if (s.estado === "travada" && !s.vazia) return { estado: "registrado", progresso: 1, texto: "Peso registrado · retire o prato" };
+    return { estado: "livre", progresso: 0, texto: "Balança pronta" };
   }
 }
 
