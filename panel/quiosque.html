@@ -22,10 +22,12 @@ body{background:radial-gradient(130% 95% at 50% 36%,var(--bg2) 0%,var(--bg) 64%)
 .topo{display:flex;align-items:center;gap:2vw;min-height:6.4vh;font-size:clamp(14px,2.1vh,22px);color:var(--mut)}
 .topo .esq,.topo .dir{flex:1;display:flex;align-items:center;min-width:0}
 .topo .dir{justify-content:flex-end;gap:1.2em}
-.marca{font-weight:800;font-size:1.2em}.marca .a{color:var(--vermelho)}.marca .b{color:#8fb4f5}
+.marca{font-weight:800;font-size:1.2em;display:flex;align-items:center;gap:.45em}
+.marca img,.credito img{height:1.7em;width:1.7em;border-radius:.38em;flex:none}      /* ícone do sistema (0.3.8) */.marca .a{color:var(--vermelho)}.marca .b{color:#8fb4f5}
 .logo-topo{height:6.4vh;max-width:24vw;object-fit:contain;display:none}
-.credito{font-size:.72em;opacity:.65;display:none;white-space:nowrap}
-.com-logo .logo-topo,.com-logo .credito{display:block}.com-logo .marca{display:none}
+.credito{font-size:.72em;opacity:.65;display:none;white-space:nowrap;align-items:center;gap:.4em}
+.credito img{height:1.5em;width:1.5em}
+.com-logo .logo-topo{display:block}.com-logo .credito{display:flex}.com-logo .marca{display:none}
 .k.inicio.com-logo.com-hero .logo-topo{visibility:hidden}          /* no início a logo aparece grande no meio */
 img.placa{background:var(--placa);border-radius:1.1vh;padding:.5vh .8vh}
 .tempo{font-variant-numeric:tabular-nums;opacity:0;transition:opacity .3s;white-space:nowrap}.tempo.on{opacity:1}
@@ -123,9 +125,9 @@ img.placa{background:var(--placa);border-radius:1.1vh;padding:.5vh .8vh}
 <body>
 <div class="k inicio" id="k">
   <div class="topo">
-    <div class="esq"><span class="marca"><span class="a">Aliber</span> <span class="b">Autopesagem</span></span><img class="logo-topo" id="logo-topo" alt=""></div>
+    <div class="esq"><span class="marca"><img src="../app/assets/icon.png" alt=""><span><span class="a">Aliber</span> <span class="b">Autopesagem</span></span></span><img class="logo-topo" id="logo-topo" alt=""></div>
     <span class="tempo" id="tempo"></span>
-    <div class="dir"><span class="credito">Aliber Autopesagem</span><span id="relogio"></span></div>
+    <div class="dir"><span class="credito"><img src="../app/assets/icon.png" alt="">Aliber Autopesagem</span><span id="relogio"></span></div>
   </div>
   <div class="palco">
     <div class="centro" id="centro" aria-live="polite">
@@ -283,7 +285,8 @@ function desenhar(e) {
 
   // lista do pedido (prato + bebidas, com a foto pequena do produto quando o PDV+ tem foto)
   const linhas = [];
-  if (e.prato) linhas.push([`Prato ${kgTxt(e.prato.liquidoKg)} kg`, e.prato.valor, null]);
+  const tm = e.termos || { item: "Prato", pesandoNoPedido: "Prato: pesando…", mexeu: "Mexeu no prato · recomeçando" };   // modo (0.3.8)
+  if (e.prato) linhas.push([`${tm.item} ${kgTxt(e.prato.liquidoKg)} kg`, e.prato.valor, null]);
   for (const x of e.bebidas || []) linhas.push([`${x.qtd}x ${x.nome}`, x.preco * x.qtd, x.foto || null]);
   const guardada = e.comandaGuardada;
   const temPedido = (linhas.length || guardada) && e.fase !== "concluido";
@@ -293,7 +296,7 @@ function desenhar(e) {
   const pcHtml = guardada ? `<span>✓ Comanda ${esc(guardada)}</span><small>registra quando<br>o peso der o sinal</small>` : "";
   if (pc.innerHTML !== pcHtml) pc.innerHTML = pcHtml;
   let html = linhas.map(([n, val, foto]) => `<div class="l">${foto ? `<span class="n"><img src="${esc(foto)}" alt=""><span>${esc(n)}</span></span>` : `<span>${esc(n)}</span>`}<span>${e.mostrarValor ? brl(val) : ""}</span></div>`).join("");
-  if (guardada && !e.prato) html = `<div class="l vaz"><span>Prato: pesando…</span><span></span></div>` + html;
+  if (guardada && !e.prato) html = `<div class="l vaz"><span>${esc(tm.pesandoNoPedido)}</span><span></span></div>` + html;
   if (html !== htmlLinhas) { htmlLinhas = html; $("#linhas").innerHTML = html; }   // não recria as fotos a cada atualização
   $("#total").textContent = e.mostrarValor ? brl(e.total) : "";
   desenharAdicionado(e.adicionado);
@@ -313,7 +316,7 @@ function desenharBalanca(e) {
   if (p.estado === "pesando" && p.progresso < ultimoProg - 0.25) recomecouAte = agora + 2000;
   if (p.estado !== "pesando") recomecouAte = 0;
   ultimoProg = p.estado === "pesando" ? p.progresso : 0;
-  $("#bal-texto").textContent = p.estado === "pesando" && agora < recomecouAte ? "Mexeu no prato · recomeçando" : p.texto;
+  $("#bal-texto").textContent = p.estado === "pesando" && agora < recomecouAte ? ((e.termos && e.termos.mexeu) || "Mexeu no prato · recomeçando") : p.texto;
   $("#bal-icone").textContent = p.estado === "registrado" ? "✓" : (p.estado === "espera" || p.estado === "tara" || p.estado === "problema") ? "!" : "";
   $("#bal-pct").textContent = p.estado === "pesando" ? Math.round(p.progresso * 100) + "%" : "";
   $("#barra-in").style.width = Math.round((p.estado === "registrado" ? 1 : p.progresso || 0) * 100) + "%";

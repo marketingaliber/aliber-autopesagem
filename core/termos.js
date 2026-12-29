@@ -1,0 +1,75 @@
+// MODO DO QUIOSQUE (0.3.8, pedido do dono): o mesmo programa serve RESTAURANTE (pesa o prato, bipa bebida) e
+// PADARIA (pesa o pão, bipa outros produtos). Aqui ficam TODAS as frases da tela e da voz que dependem do que se
+// pesa; o fluxo é o mesmo. Config `fluxo.modo` (Técnico > "Modo do quiosque"). {kg} = peso "0,452".
+// Novo modo: copiar um bloco, trocar as palavras e pôr no Técnico (painel.html, select c-f-modo).
+
+export const MODOS = {
+  restaurante: {
+    nome: "Restaurante (prato)",
+    item: "Prato",                                             // linha do pedido: "Prato 0,452 kg"
+    inicio: "Coloque seu prato na balança e aguarde o sinal",
+    inicioDetalhe: "ou bipe sua bebida",
+    naoToque: "Não toque no prato",
+    retire: "Retire o prato",
+    retireDetalhe: "Depois bipe a bebida (se quiser) e a comanda",
+    retireDaBalanca: "Retire o prato da balança",
+    jaRegistrado: "Este prato já foi registrado",
+    jaPesado: "Este prato já foi pesado",
+    comandaComItem: "Quer bebida? Bipe antes da comanda",
+    comandaSemItem: "Pode bipar mais bebidas antes da comanda",
+    anterior: "Prato anterior sem comanda",
+    anteriorDetalhe: "O prato de {kg} kg é seu? Bipe a comanda. Não é? Aguarde, já vamos pesar o seu.",
+    anteriorFala: "Tem um prato anterior sem comanda. Se é seu, bipe a comanda. Se não é, aguarde um instante.",
+    saiuAntes: "O prato saiu antes de pesar",
+    saiuAntesDetalhe: "Coloque o prato de novo e espere o peso.",
+    semProdutoKg: "O produto do self-service não está configurado (ou está sem preço).",
+    pesoRegistradoFala: "Peso registrado. Retire o prato e bipe sua comanda.",
+    pedirMais: "Para pedir mais: pese o prato ou bipe a bebida ANTES da comanda.",
+    primeiro: "Primeiro pese o prato",
+    primeiroDetalhe: "ou bipe a bebida. A comanda vem por último.",
+    vendidoPorQuilo: "Coloque o prato na balança.",
+    adicionadoFala: "Bebida adicionada.",
+    fim: "Bom apetite",
+    fimRetire: "Retire o prato. Bom apetite!",
+    faixaEspera: "Aguarde: prato anterior sem comanda",
+    faixaRegistrado: "Peso registrado · retire o prato",
+    pesandoNoPedido: "Prato: pesando…",
+    mexeu: "Mexeu no prato · recomeçando",
+  },
+  padaria: {
+    nome: "Padaria (pão)",
+    item: "Pão",
+    inicio: "Pese seu pão e aguarde o sinal",
+    inicioDetalhe: "ou bipe seu produto",
+    naoToque: "Não toque no pão",
+    retire: "Retire o pão",
+    retireDetalhe: "Depois bipe outros produtos (se quiser) e a comanda",
+    retireDaBalanca: "Retire o pão da balança",
+    jaRegistrado: "Este pão já foi registrado",
+    jaPesado: "Este pão já foi pesado",
+    comandaComItem: "Mais algum produto? Bipe antes da comanda",
+    comandaSemItem: "Pode bipar mais produtos antes da comanda",
+    anterior: "Pão anterior sem comanda",
+    anteriorDetalhe: "O pão de {kg} kg é seu? Bipe a comanda. Não é? Aguarde, já vamos pesar o seu.",
+    anteriorFala: "Tem um pão anterior sem comanda. Se é seu, bipe a comanda. Se não é, aguarde um instante.",
+    saiuAntes: "O pão saiu antes de pesar",
+    saiuAntesDetalhe: "Coloque o pão de novo e espere o peso.",
+    semProdutoKg: "O produto vendido por quilo não está configurado (ou está sem preço).",
+    pesoRegistradoFala: "Peso registrado. Retire o pão e bipe sua comanda.",
+    pedirMais: "Para pedir mais: pese o pão ou bipe o produto ANTES da comanda.",
+    primeiro: "Primeiro pese o pão",
+    primeiroDetalhe: "ou bipe o produto. A comanda vem por último.",
+    vendidoPorQuilo: "Coloque o pão na balança.",
+    adicionadoFala: "Produto adicionado.",
+    fim: "Obrigado! Volte sempre",
+    fimRetire: "Retire o pão. Obrigado!",
+    faixaEspera: "Aguarde: pão anterior sem comanda",
+    faixaRegistrado: "Peso registrado · retire o pão",
+    pesandoNoPedido: "Pão: pesando…",
+    mexeu: "Mexeu no pão · recomeçando",
+  },
+};
+
+export const MODO_PADRAO = "restaurante";
+/** As frases do modo (modo desconhecido ou vazio = restaurante, como sempre foi). */
+export const termosDoModo = (modo) => MODOS[modo] || MODOS[MODO_PADRAO];

@@ -11,7 +11,8 @@
 *{box-sizing:border-box}
 body{margin:0;font-family:Poppins,"Segoe UI",system-ui,sans-serif;font-size:14px;background:var(--fundo);color:#1d2533;display:grid;grid-template-columns:210px 1fr;height:100vh}
 nav{background:var(--escuro);color:#fff;padding:18px 12px;display:flex;flex-direction:column;gap:4px}
-nav .marca{font-weight:700;font-size:18px;margin:0 8px 18px}.marca .a{color:#f2606b}.marca .b{color:#8fb4f5}
+nav .marca{font-weight:700;font-size:18px;margin:0 8px 18px;display:flex;align-items:center;gap:10px;line-height:1.15}
+nav .marca img{width:42px;height:42px;border-radius:10px;flex:none}.marca .a{color:#f2606b}.marca .b{color:#8fb4f5}
 nav button{all:unset;cursor:pointer;padding:10px 12px;border-radius:10px;color:#c9d6ee;font-weight:600}
 nav button.on,nav button:hover{background:#1d3f78;color:#fff}
 nav .rodape{margin-top:auto;font-size:12px;color:#8fa3c7;padding:0 8px}
@@ -65,7 +66,7 @@ pre{background:#0f1a2b;color:#cfe0ff;padding:12px;border-radius:10px;white-space
 </head>
 <body>
 <nav>
-  <div class="marca"><span class="a">Aliber</span> <span class="b">Autopesagem</span></div>
+  <div class="marca"><img src="../app/assets/icon.png" alt=""><span><span class="a">Aliber</span> <span class="b">Autopesagem</span></span></div>
   <button data-aba="pedidos" class="on">Pedidos</button>
   <button data-aba="historico">Histórico</button>
   <button data-aba="teste">Teste</button>
@@ -77,7 +78,7 @@ pre{background:#0f1a2b;color:#cfe0ff;padding:12px;border-radius:10px;white-space
     <h1>Pedidos</h1>
     <div id="faixas"></div>
     <div class="cartoes" id="cartoes"></div>
-    <h2>Pratos pendentes (sem comanda)</h2>
+    <h2>Pesagens pendentes (sem comanda)</h2>
     <div id="pendentes"></div>
     <h2>Fila do robô</h2>
     <div id="fila"></div>
@@ -93,7 +94,7 @@ pre{background:#0f1a2b;color:#cfe0ff;padding:12px;border-radius:10px;white-space
     <p>Simula o leitor e a balança, para treinar e conferir sem cliente. O peso simulado só funciona com a balança em "Simulador" (Técnico).</p>
     <div class="form">
       <label>Bipar um código</label><div class="linha"><input id="t-codigo" placeholder="comanda ou código de barras"><button class="b pri" id="t-bipar">Bipar</button></div>
-      <label>Peso simulado (kg)</label><div class="linha"><input id="t-peso" class="n" value="0.450"><button class="b" id="t-pesar">Colocar prato</button><button class="b" id="t-tirar">Retirar prato</button></div>
+      <label>Peso simulado (kg)</label><div class="linha"><input id="t-peso" class="n" value="0.450"><button class="b" id="t-pesar">Colocar peso</button><button class="b" id="t-tirar">Retirar peso</button></div>
       <label>Balança</label><div class="linha"><button class="b" id="t-diag">Ver o que chega da balança</button><button class="b" id="t-liberar">Liberar balança</button></div>
       <label>Robô do PDV+</label><div class="linha"><button class="b" id="t-robo">Diagnóstico do robô (ver o que ele enxerga)</button></div>
       <label>Comandas do PDV+</label><div class="linha"><button class="b" id="t-comandas">Testar todas as comandas</button><button class="b oculto" id="t-comandas-parar">Parar o teste</button><span id="t-comandas-msg" style="color:var(--mut)">Abre cada comanda e sai sem salvar. Faça com o restaurante fechado (leva uns 6 a 8 minutos).</span></div>
@@ -113,7 +114,7 @@ pre{background:#0f1a2b;color:#cfe0ff;padding:12px;border-radius:10px;white-space
       <h2>PDV+</h2>
       <div class="form">
         <label>Pasta do PDV+</label><div class="linha"><input id="c-pastaPdv" style="width:340px"><button class="b" id="c-procurar">Procurar</button><button class="b" id="c-escolher">Escolher…</button></div>
-        <label>Código do produto do self-service (kg)</label><div class="linha"><input id="c-produtoKg" class="n"><span id="c-produtoKg-nome"></span></div>
+        <label>Código do produto vendido por quilo</label><div class="linha"><input id="c-produtoKg" class="n"><span id="c-produtoKg-nome"></span></div>
         <label>Mostrar valores no quiosque</label><div class="linha"><input type="checkbox" id="c-mostrarValor"></div>
         <label>Robô</label><div class="linha"><select id="c-robo"><option value="simulacao">Simulação (não lança no PDV+)</option><option value="pdv">PDV+ (tela Comandas)</option></select></div>
         <label>Atendente do robô</label><div class="linha"><input id="c-r-atendente" placeholder="ex.: Geilson"><span style="color:var(--mut)">Quando o PDV+ perguntar "Selecione o atendente" ao salvar, o robô escolhe este nome.</span></div>
@@ -124,14 +125,15 @@ pre{background:#0f1a2b;color:#cfe0ff;padding:12px;border-radius:10px;white-space
         <label>Origem</label><div class="linha"><select id="c-b-origem"><option value="serial">Porta serial (COM)</option><option value="simulador">Simulador</option></select></div>
         <label>Porta</label><div class="linha"><select id="c-b-porta"></select><button class="b" id="c-b-portas">Atualizar lista</button><button class="b" id="c-b-detectar">Detectar velocidade</button></div>
         <label>Velocidade (baud)</label><div class="linha"><select id="c-b-baud"><option>2400</option><option>4800</option><option>9600</option><option>19200</option></select></div>
-        <label>Peso mínimo (g) / tara do prato (g)</label><div class="linha"><input id="c-p-minimoGramas" class="n"> <input id="c-p-taraGramas" class="n"></div>
+        <label>Peso mínimo (g) / tara do prato ou saquinho (g)</label><div class="linha"><input id="c-p-minimoGramas" class="n"> <input id="c-p-taraGramas" class="n"></div>
         <label>Estabilidade (ms) / tolerância (g)</label><div class="linha"><input id="c-p-estabilidadeMs" class="n"> <input id="c-p-toleranciaGramas" class="n"></div>
       </div>
       <h2>Quiosque e leitor</h2>
       <div class="form">
+        <label>Modo do quiosque</label><div class="linha"><select id="c-f-modo"><option value="restaurante">Restaurante: pesa o prato ("Coloque seu prato na balança")</option><option value="padaria">Padaria: pesa o pão ("Pese seu pão")</option></select><span style="color:var(--mut)">Muda as frases da tela e da voz. O peso é lançado no produto vendido por quilo (acima).</span></div>
         <label>Voltar ao início sem atividade (s)</label><div class="linha"><input id="c-f-inatividadeS" class="n"></div>
         <label>Comanda: até quantos dígitos</label><div class="linha"><input id="c-f-comandaMaxDigitos" class="n"> <span>ou prefixo</span> <input id="c-f-comandaPrefixo" class="n"></div>
-        <label>Bebida bipada</label><div class="linha"><label><input type="checkbox" id="c-f-ean8"> Aceitar também código de barras curto (EAN-8, 8 números). Sem marcar: só EAN-13 (13 números)</label></div>
+        <label>Produto bipado</label><div class="linha"><label><input type="checkbox" id="c-f-ean8"> Aceitar também código de barras curto (EAN-8, 8 números). Sem marcar: só EAN-13 (13 números)</label></div>
         <label>Leitor de código</label><div class="linha"><select id="c-l-modo"><option value="teclado">Teclado (padrão do leitor)</option><option value="serial">Serial / COM virtual (recomendado)</option></select> <input id="c-l-porta" class="n" placeholder="COM3"></div>
         <label></label><div class="linha"><label><input type="checkbox" id="c-l-segurar"> Leitor em modo teclado: se o foco estiver no PDV+, a bipada vai para o quiosque (nunca é digitada no PDV+)</label></div>
       </div>
@@ -143,7 +145,7 @@ pre{background:#0f1a2b;color:#cfe0ff;padding:12px;border-radius:10px;white-space
         <label>Frase de boas-vindas</label><div class="linha"><input id="c-m-boasvindas" maxlength="80" style="width:340px" placeholder="Ex.: Bem-vindo ao Galpão Gastro Beer!"><span style="color:var(--mut)">Opcional: aparece embaixo da logo, na tela inicial.</span></div>
         <label>Prévia</label><div class="linha"><div class="previa" id="m-previa">
           <div class="pv-topo"><span>Seu restaurante</span><span>12:30</span></div>
-          <div class="pv-meio"><img id="pv-logo" alt="" class="oculto"><span class="pv-sem" id="pv-semlogo">sem logo</span><div class="pv-bv" id="pv-bv"></div><div class="pv-frase">Coloque seu prato na balança e aguarde o sinal</div><div class="pv-det">ou bipe sua bebida</div></div>
+          <div class="pv-meio"><img id="pv-logo" alt="" class="oculto"><span class="pv-sem" id="pv-semlogo">sem logo</span><div class="pv-bv" id="pv-bv"></div><div class="pv-frase" id="pv-frase">Coloque seu prato na balança e aguarde o sinal</div><div class="pv-det" id="pv-det">ou bipe sua bebida</div></div>
           <div class="pv-bal"><span class="pv-peso">0,452<small>kg</small></span><div><div class="pv-rot"><span>Pesando… aguarde o sinal</span><span>64%</span></div><div class="pv-barra"><div></div></div></div></div>
         </div></div>
         <label></label><div class="linha"><span id="m-msg" style="color:var(--mut)">A logo e a cor só vão para o quiosque depois de "Salvar configurações".</span></div>
@@ -151,7 +153,7 @@ pre{background:#0f1a2b;color:#cfe0ff;padding:12px;border-radius:10px;white-space
       </div>
       <h2>Voz do quiosque</h2>
       <div class="form">
-        <label>Falar as instruções</label><div class="linha"><label><input type="checkbox" id="c-v-ligada"> O quiosque fala ("Peso registrado. Retire o prato e bipe sua comanda", "Comanda 16 registrada"...)</label></div>
+        <label>Falar as instruções</label><div class="linha"><label><input type="checkbox" id="c-v-ligada"> O quiosque fala ("Peso registrado. Retire e bipe sua comanda", "Comanda 16 registrada"...)</label></div>
         <label>Volume (0 a 100) / velocidade</label><div class="linha"><input id="c-v-volume" class="n"> <select id="c-v-velocidade"><option value="0.85">Devagar</option><option value="1">Normal</option><option value="1.15">Rápida</option></select> <button class="b" id="c-v-testar">Testar voz</button></div>
         <label></label><div class="linha"><span id="c-v-msg" style="color:var(--mut)"></span></div>
         <label>Sinal sonoro</label><div class="linha"><label><input type="checkbox" id="c-v-sinal"> Tocar um "plim" quando o peso registrar (a tela pede "aguarde o sinal")</label> <button class="b" id="c-v-sinal-ouvir">Ouvir o sinal</button></div>

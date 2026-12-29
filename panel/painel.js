@@ -16,9 +16,10 @@ document.querySelectorAll("nav [data-aba]").forEach((b) => b.addEventListener("c
 }));
 $("#abrir-quiosque").addEventListener("click", () => A.abrirQuiosque());
 
+let ITEM = "Prato";                         // "Prato" ou "Pão": modo do quiosque (Técnico > Modo do quiosque)
 function itensTxt(p) {
   const l = [];
-  if (p.prato) l.push(`Prato ${kg(p.prato.liquidoKg)} kg (${brl(p.prato.valor)})`);
+  if (p.prato) l.push(`${ITEM} ${kg(p.prato.liquidoKg)} kg (${brl(p.prato.valor)})`);
   for (const b of p.bebidas || []) l.push(`${b.qtd}x ${esc(b.nome)}`);
   return l.join("<br>") || "-";
 }
@@ -26,15 +27,16 @@ function itensTxt(p) {
 async function agir(fn) { try { await fn(); } catch (e) { alert(e.message); } atualizar(); }
 
 function desenhar(s) {
+  ITEM = s.quiosque?.termos?.item || "Prato";
   // faixas de alerta
   const f = [];
   if ((c0 => (c0.erro || 0) + (c0.duvida || 0))(s.contagem) || s.robo.ultimoErro) f.push(`<div class="faixa aviso">O robô teve erros. <button class="b" data-a="relatorio">Gerar relatório para o suporte</button></div>`);
   if (s.modoTecnico?.ligado) f.push(`<div class="faixa aviso">Modo técnico: o quiosque está minimizado e o robô está esperando. Volta sozinho às ${hora(new Date(s.modoTecnico.voltaEm).toISOString())}. <button class="b" data-a="sair-tecnico">Voltar ao quiosque (Ctrl+Shift+M)</button></div>`);
   if (s.robo.pausado) f.push(`<div class="faixa erro">Robô parado: ${esc(s.robo.pausado)} <button class="b" data-a="retomar">Liberar robô</button></div>`);
   if (s.erroCatalogo) f.push(`<div class="faixa erro">${esc(s.erroCatalogo)}</div>`);
-  if (!s.produtoKg) f.push(`<div class="faixa aviso">O produto do self-service não está configurado (Técnico) ou não foi encontrado no PDV+. O quiosque não pesa sem ele.</div>`);
+  if (!s.produtoKg) f.push(`<div class="faixa aviso">O produto vendido por quilo não está configurado (Técnico) ou não foi encontrado no PDV+. O quiosque não pesa sem ele.</div>`);
   if (s.robo.modo === "simulacao") f.push(`<div class="faixa aviso">Robô em SIMULAÇÃO: os pedidos não vão para o PDV+.</div>`);
-  if (s.catalogo && !s.catalogo.codigosBarras) f.push(`<div class="faixa aviso">Nenhum produto tem código de barras cadastrado no PDV+. Cadastre o código das bebidas para o cliente bipar.</div>`);
+  if (s.catalogo && !s.catalogo.codigosBarras) f.push(`<div class="faixa aviso">Nenhum produto tem código de barras cadastrado no PDV+. Cadastre o código dos produtos (bebidas etc.) para o cliente bipar.</div>`);
   $("#faixas").innerHTML = f.join("");
 
   const b = s.balanca;
@@ -46,14 +48,14 @@ function desenhar(s) {
     ["Robô", s.robo.pausado ? `<span class="erro">parado</span>` : s.robo.ocupado ? "lançando…" : s.robo.esperandoQuiosque ? `<span class="aviso">esperando o quiosque ficar livre</span>${s.robo.motivoEspera ? `<br><small>${esc(s.robo.motivoEspera)}</small>` : ""}` : `<span class="ok">pronto</span> <small>(${esc(s.robo.modo)})</small>`],
     ["Na fila", `${(c.aguardando || 0) + (c.lancando || 0)}`],
     ["Para conferir", `<span class="${(c.erro || 0) + (c.duvida || 0) ? "erro" : ""}">${(c.erro || 0) + (c.duvida || 0)}</span>`],
-    ["Self-service", s.produtoKg ? `${esc(s.produtoKg.nome)} · ${brl(s.produtoKg.preco)}/kg` : `<span class="erro">não configurado</span>`],
+    ["Produto por quilo", s.produtoKg ? `${esc(s.produtoKg.nome)} · ${brl(s.produtoKg.preco)}/kg` : `<span class="erro">não configurado</span>`],
   ].map(([t, v]) => `<div class="cartao"><b>${t}</b><span>${v}</span></div>`).join("");
 
   const pend = s.fila.filter((i) => i.status === "pendente");
   $("#pendentes").innerHTML = pend.length ? `<div style="margin:4px 0 10px"><button class="b per" data-a="descartar-pendentes" data-n="${pend.length}">Descartar todas as pendências (${pend.length})</button></div><table><tr><th>Quando</th><th>Itens</th><th>Comanda</th></tr>${pend.map((i) => `
     <tr><td>${hora(i.criadoEm)}</td><td>${itensTxt(i)}</td>
     <td><input class="n" data-cmd="${i.id}" placeholder="nº"> <button class="b pri" data-a="resolver" data-id="${i.id}">Lançar</button>
-    <button class="b per" data-a="descartar" data-id="${i.id}">Descartar</button></td></tr>`).join("")}</table>` : `<div class="vazio">Nenhum prato pendente.</div>`;
+    <button class="b per" data-a="descartar" data-id="${i.id}">Descartar</button></td></tr>`).join("")}</table>` : `<div class="vazio">Nenhuma pesagem pendente.</div>`;
 
   const fila = s.fila.filter((i) => i.status !== "pendente");
   const problemas = fila.filter((i) => ["erro", "duvida"].includes(i.status)).length;
@@ -78,7 +80,7 @@ document.addEventListener("click", (e) => {
   if (a === "repetir" && confirm("Confira no PDV+ se os itens NÃO estão na comanda. Lançar de novo?")) agir(() => A.repetir(id));
   if (a === "confirmar") agir(() => A.confirmar(id));
   if (a === "descartar" && confirm("Descartar este pedido? Ele não será lançado.")) agir(() => A.descartar(id, "descartado pelo atendente"));
-  if (a === "descartar-pendentes" && confirm(`Descartar TODAS as ${b.dataset.n} pendências (pratos sem comanda)?\n\nEles não serão lançados no PDV+ (ficam no histórico como descartados).`)) agir(() => A.descartarTodos("pendentes"));
+  if (a === "descartar-pendentes" && confirm(`Descartar TODAS as ${b.dataset.n} pendências (pesagens sem comanda)?\n\nEles não serão lançados no PDV+ (ficam no histórico como descartados).`)) agir(() => A.descartarTodos("pendentes"));
   if (a === "descartar-problemas" && confirm(`Descartar TODOS os ${b.dataset.n} pedidos com erro / para conferir?\n\nEles não serão lançados. Os que estão em "Conferir" podem ter entrado em parte no PDV+: confira as comandas.`)) agir(() => A.descartarTodos("problemas"));
   if (a === "sair-tecnico") agir(() => A.modoTecnico());
 });
@@ -172,11 +174,20 @@ const CAMPOS = [
   ["c-b-origem", "balanca.origem"], ["c-b-porta", "balanca.porta"], ["c-b-baud", "balanca.baud", "num"],
   ["c-p-minimoGramas", "prato.minimoGramas", "num"], ["c-p-taraGramas", "prato.taraGramas", "num"],
   ["c-p-estabilidadeMs", "prato.estabilidadeMs", "num"], ["c-p-toleranciaGramas", "prato.toleranciaGramas", "num"],
-  ["c-f-inatividadeS", "fluxo.inatividadeS", "num"], ["c-f-comandaMaxDigitos", "fluxo.comandaMaxDigitos", "num"], ["c-f-comandaPrefixo", "fluxo.comandaPrefixo"], ["c-f-ean8", "fluxo.aceitarEan8", "bool"],
+  ["c-f-inatividadeS", "fluxo.inatividadeS", "num"], ["c-f-modo", "fluxo.modo"], ["c-f-comandaMaxDigitos", "fluxo.comandaMaxDigitos", "num"], ["c-f-comandaPrefixo", "fluxo.comandaPrefixo"], ["c-f-ean8", "fluxo.aceitarEan8", "bool"],
   ["c-l-modo", "leitor.modo"], ["c-l-porta", "leitor.porta"], ["c-l-segurar", "leitor.segurarBipadas", "bool"],
   ["c-v-ligada", "voz.ligada", "bool"], ["c-v-volume", "voz.volume", "num"], ["c-v-velocidade", "voz.velocidade", "num"], ["c-v-sinal", "voz.sinal", "bool"],
   ["c-m-logo", "marca.logo"], ["c-m-cor", "marca.cor"], ["c-m-placa", "marca.placa"], ["c-m-cores", "marca.cores"], ["c-m-boasvindas", "marca.boasvindas"],
 ];
+
+/* ---------- modo do quiosque (0.3.8): restaurante (prato) ou padaria (pão) ---------- */
+let termosModo = null;                      // frases do modo escolhido (prévia da aparência e "Testar voz")
+async function mudouModo() {
+  termosModo = await A.termosModo($("#c-f-modo").value).catch(() => null);
+  if (!termosModo) return;
+  $("#pv-frase").textContent = termosModo.inicio; $("#pv-det").textContent = termosModo.inicioDetalhe;
+}
+$("#c-f-modo").addEventListener("change", mudouModo);
 
 /* ---------- aparência do quiosque (0.3.8): logo do restaurante e cor da tela ---------- */
 let dadosLogo = null;                       // a logo (imagem) para a prévia
@@ -245,7 +256,7 @@ document.addEventListener("click", (ev) => {
   const falarAgora = () => {
     const { vs, v } = vozPt();
     if (!v) { msg.textContent = `Nenhuma voz em português instalada (${vs.length} voz(es) no Windows). Instale em Configurações > Hora e idioma > Fala > Adicionar vozes > Português (Brasil).`; return; }
-    const u = new SpeechSynthesisUtterance("Peso registrado. Retire o prato e bipe sua comanda.");
+    const u = new SpeechSynthesisUtterance(termosModo?.pesoRegistradoFala || "Peso registrado. Retire o prato e bipe sua comanda.");
     u.voice = v; u.lang = v.lang || "pt-BR";
     u.volume = Math.max(0, Math.min(1, Number(document.getElementById("c-v-volume").value || 100) / 100));
     u.rate = Number(document.getElementById("c-v-velocidade").value || 1);
@@ -269,6 +280,7 @@ async function carregarConfig() {
   const c = await A.config(chave);
   for (const [id, k, t] of CAMPOS) { const el = $("#" + id); if (t === "bool") el.checked = !!pegar(c, k); else if (id !== "c-b-porta") el.value = pegar(c, k) ?? ""; }
   await portas(c.balanca.porta);
+  mudouModo();
   dadosLogo = await A.logoAtual(chave).catch(() => null);
   placaDetectada = c.marca?.placa || "";
   desenharMarca().catch(() => {});

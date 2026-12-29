@@ -49,6 +49,7 @@ contextBridge.exposeInMainWorld("aliber", {
   escolherLogo: (chave) => chamar("marca:escolherLogo", chave),
   logoAtual: (chave) => chamar("marca:logoAtual", chave),
   temaMarca: (cor) => chamar("marca:tema", cor),
+  termosModo: (modo) => chamar("modo:termos", modo),
   versoes: (chave) => chamar("versoes:listar", chave),
   instalarVersao: (chave, versao) => chamar("versoes:instalar", chave, versao),
   estadoAtualizacao: () => chamar("versoes:estado"),

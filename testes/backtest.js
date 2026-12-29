@@ -161,8 +161,10 @@ export function simularQuiosque(semente, { fila = null, espiar = null } = {}) {
     let saindo = null;                    // { kg, quadros } prato acabou de sair (Prix 3 manda 1-2 quadros mudando)
     let nColocacao = 0;
     const regPorColocacao = new Map();
+    // 0.3.8: metade das sementes no modo PADARIA (sem gastar sorteio: os cenários continuam os mesmos)
+    const modo = semente % 2 ? "padaria" : "restaurante";
     const fluxo = new Fluxo({
-      prato, cfg: { ...PADRAO_FLUXO },
+      prato, cfg: { ...PADRAO_FLUXO, modo },
       catalogo: { produto: (c) => PORBARRAS.get(String(c)) || null, comanda: (n) => COMANDAS.includes(n), produtoKg: () => ({ codigo: KG.codigo, nome: KG.nome, preco: KG.preco, unidade: "KG" }) },
       enfileirar: (p) => { const id = fila ? fila.adicionar(p) : "F" + (pedidos.length + 1); pedidos.push({ id, ...p, contrib, quem: comandaDe, em: agora }); contrib = []; return id; },
       guardarPendente: (p) => { const id = fila ? fila.guardarPendente(p) : "P" + (pendentes.length + 1); pendentes.push({ id, ...p, contrib, em: agora }); contrib = []; return id; },
@@ -195,7 +197,7 @@ export function simularQuiosque(semente, { fila = null, espiar = null } = {}) {
         else if ((p.esperarRetire || p.tipo === "esperar-retire") && !esperando) esperando = { desde: agora, ate: agora + p.paciencia };
         if (p && esperando) {
           // pessoa espera o "Retire o prato" (ou o "Registrado!") e reage; sem paciência, tira assim mesmo
-          const viu = ["retire", "concluido"].includes(ultimoEstado.fase) || ultimoEstado.frase === "Retire o prato da balança";
+          const viu = ["retire", "concluido"].includes(ultimoEstado.fase) || /^Retire o (prato|pão) da balança$/.test(ultimoEstado.frase);
           if (viu || agora >= esperando.ate) { quando = agora + Math.round(p.reacao || 0); esperando = null; if (p.tipo === "esperar-retire") { ip++; } else { p.esperarRetire = false; p.dt = 0; } }
         } else if (p) { devidas.push({ t: agora - BASE, cliente: c.id, ...p }); ip++; const prox = c.passos[ip]; quando = agora + (prox ? prox.dt : 0); }
       }
@@ -226,6 +228,11 @@ export function simularQuiosque(semente, { fila = null, espiar = null } = {}) {
       if (!e.pesagem) v.push(`faixa da balança sem estado (t=${((agora - BASE) / 1000).toFixed(1)} s)`);
       else if (e.fase === "pesando" && !["pesando", "problema", "tara"].includes(e.pesagem.estado)) v.push(`barra da pesagem sumiu durante a pesagem: ${e.pesagem.estado} (t=${((agora - BASE) / 1000).toFixed(1)} s)`);
       else if (e.fase === "pesando" && /^Comanda \d+ (recebida|registrada)/.test(e.frase)) v.push(`mensagem da comanda misturada com a pesagem: "${e.frase}"`);
+      // modo padaria: nenhuma palavra de restaurante na tela nem na voz
+      if (modo === "padaria") {
+        const txt = [e.frase, e.detalhe, e.fala?.texto, e.pesagem?.texto, e.termos?.item, e.termos?.pesandoNoPedido, e.termos?.mexeu].join(" | ");
+        if (/prato|bebida|self-service|apetite/i.test(txt) && !v.some((x) => x.startsWith("padaria:"))) v.push(`padaria: texto de restaurante na tela/voz: "${txt}"`);
+      }
       // quiosque parado em "pesando" por muito tempo com a balança vazia = travado
       if (e.fase === "pesando" && !naBalanca) { travou.desde ??= agora; if (agora - travou.desde > 15000) { v.push(`quiosque preso em "pesando" com a balança vazia (t=${((agora - BASE) / 1000).toFixed(1)} s)`); travou.desde = Infinity; } }
       else if (travou.desde !== Infinity) travou.desde = null;

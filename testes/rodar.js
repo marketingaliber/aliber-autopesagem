@@ -1499,6 +1499,44 @@ teste("Balança na tela: retire (sinal) > comanda; prato anterior sem comanda = 
   assert.equal(e.pesagem.estado, "tara");
 });
 
+teste("Modo PADARIA (0.3.8): tela e voz falam de pão e produto; nada de prato, bebida ou self-service", async () => {
+  const { termosDoModo, MODOS } = await import("../core/termos.js");
+  // todos os modos têm todas as frases do restaurante (frase esquecida = undefined na tela)
+  for (const [m, t] of Object.entries(MODOS)) for (const k of Object.keys(MODOS.restaurante)) assert.ok(typeof t[k] === "string" && t[k], `${m}.${k}`);
+  assert.equal(termosDoModo("xyz"), MODOS.restaurante, "modo desconhecido = restaurante");
+  const { b, fluxo, fila, pendentes } = montar({ modo: "padaria" });
+  const vistos = [];
+  const olhar = (e) => { vistos.push(e.frase, e.detalhe, e.fala?.texto, e.pesagem?.texto, e.termos?.item); return e; };
+  let e = olhar(pesar(b, fluxo, null, 300));
+  assert.equal(e.frase, "Pese seu pão e aguarde o sinal"); assert.equal(e.detalhe, "ou bipe seu produto"); assert.equal(e.termos.item, "Pão");
+  olhar(fluxo.codigo("12"));                                          // comanda antes de tudo
+  assert.equal(fluxo.estado().frase, "Primeiro pese o pão"); assert.equal(fluxo.estado().detalhe, "ou bipe o produto. A comanda vem por último.");
+  olhar(pesar(b, fluxo, null, 3600));                                // o aviso passa
+  e = olhar(pesar(b, fluxo, 0.32, 600)); assert.equal(e.detalhe, "Não toque no pão");
+  e = olhar(pesar(b, fluxo, 0.32, 3000)); assert.equal(e.fase, "retire"); assert.equal(e.frase, "Retire o pão");
+  assert.equal(e.fala.texto, "Peso registrado. Retire o pão e bipe sua comanda."); assert.equal(e.pesagem.texto, "Peso registrado · retire o pão");
+  e = olhar(pesar(b, fluxo, null, 900)); assert.equal(e.frase, "Bipe sua comanda"); assert.equal(e.detalhe, "Mais algum produto? Bipe antes da comanda");
+  e = olhar(fluxo.codigo("7894900011517")); assert.equal(e.fala.texto, "Produto adicionado.");
+  e = olhar(pesar(b, fluxo, 0.5, 1200)); assert.equal(e.frase, "Pão anterior sem comanda"); assert.match(e.detalhe, /^O pão de 0,320 kg é seu\?/);
+  e = olhar(pesar(b, fluxo, null, 900));
+  e = olhar(fluxo.codigo("12")); assert.equal(e.frase, "Registrado!"); assert.equal(e.detalhe, "Obrigado! Volte sempre");
+  assert.equal(fila.length, 1);
+  // pão posto e tirado antes de pesar; pão de volta depois de pesado
+  e = olhar(pesar(b, fluxo, 0.4, 600)); e = olhar(pesar(b, fluxo, null, 2500)); vistos.push(fluxo.estado().frase, fluxo.estado().detalhe);
+  e = olhar(pesar(b, fluxo, 0.41, 3200)); e = olhar(pesar(b, fluxo, null, 900)); e = olhar(pesar(b, fluxo, 0.41, 2600));
+  assert.equal(fluxo.estado().frase, "Este pão já foi pesado");
+  // produto de quilo bipado e produto do quilo sem preço
+  const m2 = montar({ modo: "padaria" });
+  m2.fluxo.catalogo.produtoKg = () => null;
+  olhar(pesar(m2.b, m2.fluxo, 0.3, 3200)); vistos.push(m2.fluxo.estado().detalhe);
+  assert.match(m2.fluxo.estado().detalhe, /vendido por quilo/);
+  const ruim = vistos.filter((x) => x && /prato|bebida|self-service|apetite/i.test(x));
+  assert.deepEqual(ruim, [], "texto de restaurante no modo padaria");
+  // restaurante continua igual
+  const r = montar();
+  assert.equal(pesar(r.b, r.fluxo, null, 300).frase, "Coloque seu prato na balança e aguarde o sinal");
+});
+
 teste("Cores da logo (0.3.8): acha a cor da marca, ignora o fundo branco do JPG e o tema tem contraste", async () => {
   const { extrairPaleta, placaDaLogo, corSugerida, temaDaCor, contraste, corValida } = await import("../core/cores.js");
   // logo 60x40: fundo BRANCO (JPG), um círculo laranja grande e texto preto pequeno

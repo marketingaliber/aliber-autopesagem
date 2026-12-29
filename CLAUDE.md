@@ -16,6 +16,7 @@ não programa: explique em português simples, com passo a passo, e entregue sem
 ## Fluxo (core/fluxo.js) — a comanda SEMPRE fecha o pedido
 - prato > comanda; prato > bebidas > comanda; bebida > comanda (tela inicial aceita bebida).
 - Faixa da balança (peso + barra de estabilização) SEMPRE na tela (0.3.7); nada de comanda na frase da pesagem.
+- Modo do quiosque (0.3.8, `fluxo.modo`): restaurante (prato/bebida) ou padaria (pão/produto); frases em core/termos.js.
 - Eventos: colocar prato, retirar prato, bipar comanda, bipar bebida, inatividade (`fluxo.inatividadeS`).
 - Comanda bipada antes de tudo: recusa (ou mostra a situação do pedido recente dela). Comanda com o prato ainda na
   balança: conclui NA HORA e o prato fica travado até sair (0.3.0).
@@ -459,6 +460,25 @@ não programa: explique em português simples, com passo a passo, e entregue sem
     da janela de escolher arquivo, só com ALIBER_DEV). Electron está em /home/claude/marketingaliber/
     aliber-autopesagem/node_modules (NODE_PATH com o playwright de /opt/npm-tools).
 
+- 0.3.8 (28/12, pedido do dono: "opção de não ser prato"): MODO DO QUIOSQUE `fluxo.modo` = "restaurante" (padrão,
+  prato + bebida) ou "padaria" (pão + produto). Técnico > Quiosque e leitor > "Modo do quiosque". TODAS as frases da
+  tela/voz que dizem o que se pesa ficam em `core/termos.js` (MODOS; `Fluxo.t`; `estado().termos` {item,
+  pesandoNoPedido, mexeu} para a tela; canal `modo:termos` para a prévia e o "Testar voz" do Técnico). Padaria:
+  "Pese seu pão e aguarde o sinal / ou bipe seu produto", "Não toque no pão", "Retire o pão", "Pão anterior sem
+  comanda", "Produto adicionado.", "Obrigado! Volte sempre"... O fluxo é o MESMO: o peso vai para o `produtoKg`
+  (no Técnico agora "produto vendido por quilo"). Painel com palavras neutras ("Pesagens pendentes", "Colocar
+  peso", "Produto por quilo") e "Prato"/"Pão" nas linhas do pedido. Novo modo = copiar um bloco do MODOS (o teste
+  confere que todo modo tem todas as frases) e pôr a opção no select `c-f-modo`. Backtest: sementes ímpares no modo
+  padaria (sem gastar sorteio) e VIOLAÇÃO se aparecer prato/bebida/self-service/apetite na tela ou na voz.
+- 0.3.8 também: ÍCONE NOVO (pedido do dono, 29/12): o "A" vermelho do logo da Aliber (#e02424, vetorizado com
+  potracer a partir do PNG do dono) pousado no prato de uma BALANÇA BRANCA, fundo #060e5c. Fontes em
+  ferramentas/icone/ (icone.svg ≥ 48 px; icone-pequeno.svg 16-32 px, A maior e balança simples) → rsvg-convert →
+  build/icon.ico (7 tamanhos, PNG) = app/assets/icon.ico; app/assets/icon.png (janelas, marca no quiosque/painel);
+  bandeja = icon.ico no Windows. O .EXE agora leva o ícone e o nome ("Aliber Autopesagem" no Gerenciador de
+  Tarefas, antes "Electron"): electron-builder 26 edita os recursos com `resedit` (sem wine) → build com
+  `-c.win.signExecutable=false` (só pula a assinatura). Atalhos/“Programas instalados” apontavam para
+  resources\app\build\icon.ico, que nunca entrou no pacote (ícone do Electron): agora app\assets\icon.ico.
+
 ## Testes
 - `node testes/rodar.js` (fluxo, fila, robô, balança, leitor; banco real com `BANCO_PDV=/caminho/navi_db.db`).
 - `node testes/backtest.js` (padrão 1500 quiosque + 300 robô + 100 ponta a ponta, ~70 s; `--rapido`;
@@ -476,10 +496,11 @@ não programa: explique em português simples, com passo a passo, e entregue sem
   %LOCALAPPDATA%\Programs, sem admin) mata o processo, instala e, em modo silencioso, abre o programa de novo.
   Motivo: o wine quebrou no ambiente (free(): invalid pointer mesmo com TMPDIR) e o electron-builder precisa dele
   para o NSIS. O electron-builder só é usado para gerar `instalador/win-unpacked` (falha no fim, tudo bem).
-- Gerar versão (jeito usado desde a 0.2.6, sem wine): aumentar version; `npx electron-builder --win dir --x64
-  -c.win.signAndEditExecutable=false --publish never` (gera instalador/win-unpacked) e `makensis -V2 -DVERSAO=X.Y.Z
+- Gerar versão (sem wine): aumentar version; `npx electron-builder --win dir --x64 -c.win.signExecutable=false
+  --publish never` (gera instalador/win-unpacked com ícone e nome no .exe; desde a 0.3.8 — antes
+  `signAndEditExecutable=false` deixava o .exe do Electron) e `makensis -V2 -DVERSAO=X.Y.Z
   -DORIGEM=instalador/win-unpacked ferramentas/instalador.nsi` (makensis do Ubuntu: `apt-get install nsis`).
-  Conferir com `7z x` do .exe que resources/app tem os arquivos novos. Ícone do .exe fica o padrão do Electron.
+  Conferir com `7z x` do .exe que resources/app tem os arquivos novos (e com resedit o ícone/nome do .exe).
 - Publicar: ramo `versao-X.Y.Z` só com `AliberAutopesagem-Instalador.exe` (renomeado) e `NOTAS.md`; disparar
   `gh api -X POST repos/marketingaliber/aliber-autopesagem/actions/workflows/publicar.yml/dispatches -f ref=main -f 'inputs[versao]=X.Y.Z'`
   ou o dono clica em Actions > Publicar versão. O workflow cria a release e apaga o ramo.

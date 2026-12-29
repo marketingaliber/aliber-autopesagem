@@ -10,6 +10,9 @@
 //
 // Este módulo não mexe em tela, balança nem PDV+: recebe a situação do prato e os códigos lidos,
 // e entrega pedidos prontos para a fila do robô. Por isso dá para testar tudo sem Windows.
+// Frases da tela/voz que dizem O QUE se pesa (prato, pão...) vêm de core/termos.js conforme `fluxo.modo` (0.3.8).
+
+import { termosDoModo } from "./termos.js";
 
 export const PADRAO_FLUXO = {
   inatividadeS: 20,        // sem nenhum evento por esse tempo: volta para o início
@@ -22,6 +25,8 @@ export const PADRAO_FLUXO = {
   repeticaoMs: 800,        // o MESMO código de novo em menos que isso = leitura dupla do leitor (ignora). Bipadas de
                            // verdade da mesma bebida no Galpão vieram com 1,3 s ou mais (registro de 10/12)
   recenteMin: 10,          // comanda bipada sem nada novo: mostra a situação do pedido dela feito nesses minutos
+  modo: "restaurante",     // 0.3.8: "restaurante" (pesa o prato, bipa bebida) ou "padaria" (pesa o pão): só muda as
+                           // frases da tela e da voz (core/termos.js); o fluxo é o mesmo
   bloqueioS: 8,            // prato novo na balança com o prato anterior esperando a comanda: em quantos segundos o
                            // anterior vai para o atendente (pendente) e o novo é pesado. Pode ser OUTRO cliente: quem
                            // saiu sem bipar não pode fazer o próximo da fila esperar 20 s (nem pagar o prato dele)
@@ -88,6 +93,8 @@ export class Fluxo {
   }
 
   configurar(cfg) { this.cfg = { ...PADRAO_FLUXO, ...cfg }; }
+  /** Frases do modo do quiosque (restaurante = prato, padaria = pão). */
+  get t() { return termosDoModo(this.cfg.modo); }
 
   zerar() {
     this.bloqueadoDesde = 0;
@@ -151,7 +158,7 @@ export class Fluxo {
       this.registrar("prato-voltou", { kg: sit.liquidoKg, pedido: this.pedido.prato.liquidoKg });
       this.bloqueadoDesde = 0;
       this.tocar();
-      this.avisar("Este prato já foi pesado", "Bipe a comanda para registrar.", "aviso");
+      this.avisar(this.t.jaPesado, "Bipe a comanda para registrar.", "aviso");
       this.sit = this.prato.situacao();
       return this.estado();
     }
@@ -164,7 +171,7 @@ export class Fluxo {
     // quando estabiliza, e o cliente não ouve as duas frases uma em cima da outra
     if (bloqueado && !this.bloqueioFalado && (sit.estado === "estavel" || agora - this.bloqueadoDesde > 2500)) {
       this.bloqueioFalado = true;
-      this.falar("Tem um prato anterior sem comanda. Se é seu, bipe a comanda. Se não é, aguarde um instante.");
+      this.falar(this.t.anteriorFala);
     }
     if (!bloqueado) this.bloqueadoDesde = 0;
     if (bloqueado && agora - this.bloqueadoDesde > (this.cfg.bloqueioS ?? 8) * 1000) {
@@ -189,7 +196,7 @@ export class Fluxo {
         const unidades = this.pedido.bebidas.reduce((t, b) => t + b.qtd, 0);
         if (unidades && unidades === this.pedido.bebidasNaComanda) { this.tocar(); this.concluir(); return this.estado(); }
         this.pedido.comanda = null;
-        this.avisar("O prato saiu antes de pesar", "Coloque o prato de novo e espere o peso.");
+        this.avisar(this.t.saiuAntes, this.t.saiuAntesDetalhe);
       }
       this.tocar();
     }
@@ -206,7 +213,7 @@ export class Fluxo {
   registrarPrato() {
     const p = this.catalogo.produtoKg();
     if (!p || !(p.preco > 0)) {
-      this.avisar("Chame um atendente", "O produto do self-service não está configurado (ou está sem preço).", "erro");
+      this.avisar("Chame um atendente", this.t.semProdutoKg, "erro");
       return;
     }
     const c = this.prato.capturar();
@@ -218,7 +225,7 @@ export class Fluxo {
     this.tocar();
     // comanda bipada enquanto o peso estabilizava: o pedido fecha agora (o prato fica travado até sair)
     if (this.pedido.comanda) this.concluir();
-    else this.falar("Peso registrado. Retire o prato e bipe sua comanda.", { sempre: true });
+    else this.falar(this.t.pesoRegistradoFala, { sempre: true });
   }
 
   /** Um código lido pelo leitor (comanda ou produto). */
@@ -258,11 +265,11 @@ export class Fluxo {
         if (r) {
           this.registrar("comanda-repetida", { comanda: c.numero, status: r.status });
           if (r.status === "erro" || r.status === "duvida") this.avisar(`Comanda ${c.numero}: pedido recebido`, "Um atendente vai conferir. Pode ir!", "aviso");
-          else if (r.status === "conferido") this.avisar(`Comanda ${c.numero} já registrada ✓`, "Para pedir mais: pese o prato ou bipe a bebida ANTES da comanda.", "ok");
+          else if (r.status === "conferido") this.avisar(`Comanda ${c.numero} já registrada ✓`, this.t.pedirMais, "ok");
           else this.avisar(`Comanda ${c.numero} já registrada ✓`, "O pedido está sendo lançado. Pode ir!", "ok");
           return this.estado();
         }
-        this.avisar("Primeiro pese o prato", "ou bipe a bebida. A comanda vem por último.");
+        this.avisar(this.t.primeiro, this.t.primeiroDetalhe);
         return this.estado();
       }
       const existe = this.catalogo.comanda(c.numero);
@@ -292,7 +299,7 @@ export class Fluxo {
     const kg = this.catalogo.produtoKg?.();
     if ((kg && p.codigo === kg.codigo) || String(p.unidade || "").trim().toUpperCase() === "KG") {
       this.registrar("codigo-recusado", c.texto);
-      this.avisar("Esse produto é vendido por quilo", "Coloque o prato na balança.", "erro");
+      this.avisar("Esse produto é vendido por quilo", this.t.vendidoPorQuilo, "erro");
       return this.estado();
     }
     const ja = this.pedido.bebidas.find((b) => b.codigo === p.codigo);
@@ -304,7 +311,7 @@ export class Fluxo {
     this.aviso = null;             // aviso anterior ("Primeiro pese o prato ou bipe a bebida"...) já foi atendido
     this.registrar("bebida", p.codigo);
     if (this.fase === "inicio") this.fase = "comanda";
-    this.falar("Bebida adicionada.", { sempre: true });
+    this.falar(this.t.adicionadoFala, { sempre: true });
     return this.estado();
   }
 
@@ -335,7 +342,10 @@ export class Fluxo {
   estado() {
     const s = this.sit || { estado: "vazia" };
     const ped = this.pedido;
+    const t = this.t;
     const out = {
+      // palavras do modo que a tela usa sozinha (linha do pedido, faixa da balança)
+      termos: { item: t.item, pesandoNoPedido: t.pesandoNoPedido, mexeu: t.mexeu },
       fase: this.fase, cor: "", frase: "", detalhe: "", progresso: null,
       comanda: ped.comanda, prato: ped.prato, bebidas: ped.bebidas, total: totalDo(ped),
       pesoKg: s.liquidoKg ?? null, balanca: s.estado,
@@ -348,27 +358,27 @@ export class Fluxo {
     };
     switch (this.fase) {
       case "inicio":
-        out.frase = "Coloque seu prato na balança e aguarde o sinal"; out.detalhe = "ou bipe sua bebida";
+        out.frase = t.inicio; out.detalhe = t.inicioDetalhe;
         // prato que já foi registrado continua em cima (ex.: virou pendente, ou o programa reabriu com ele lá)
-        if (s.estado === "travada" && !s.vazia) { out.cor = "aviso"; out.frase = "Retire o prato da balança"; out.detalhe = "Este prato já foi registrado"; }
+        if (s.estado === "travada" && !s.vazia) { out.cor = "aviso"; out.frase = t.retireDaBalanca; out.detalhe = t.jaRegistrado; }
         break;
-      case "pesando": out.frase = "Aguarde o sinal"; out.detalhe = "Não toque no prato"; out.progresso = s.progresso || 0; break;
+      case "pesando": out.frase = "Aguarde o sinal"; out.detalhe = t.naoToque; out.progresso = s.progresso || 0; break;
       case "retire":
-        out.cor = "ok"; out.frase = "Retire o prato";
-        out.detalhe = ped.comanda ? `para registrar na comanda ${ped.comanda}` : "Depois bipe a bebida (se quiser) e a comanda";
+        out.cor = "ok"; out.frase = t.retire;
+        out.detalhe = ped.comanda ? `para registrar na comanda ${ped.comanda}` : t.retireDetalhe;
         break;
       case "comanda":
         out.frase = "Bipe sua comanda";
-        out.detalhe = ped.prato ? "Quer bebida? Bipe antes da comanda" : "Pode bipar mais bebidas antes da comanda";
+        out.detalhe = ped.prato ? t.comandaComItem : t.comandaSemItem;
         if ((s.estado === "estabilizando" || s.estado === "estavel") && ped.prato) {
           // pode ser outra pessoa: mostra o peso do prato anterior e diz o que fazer se não for dela
-          out.cor = "aviso"; out.frase = "Prato anterior sem comanda";
-          out.detalhe = `O prato de ${String(ped.prato.liquidoKg.toFixed(3)).replace(".", ",")} kg é seu? Bipe a comanda. Não é? Aguarde, já vamos pesar o seu.`;
+          out.cor = "aviso"; out.frase = t.anterior;
+          out.detalhe = t.anteriorDetalhe.replace("{kg}", String(ped.prato.liquidoKg.toFixed(3)).replace(".", ","));
         }
         break;
       case "concluido":
         out.cor = "ok"; out.frase = "Registrado!"; out.comanda = this.concluido.comanda; out.total = this.concluido.total;
-        out.detalhe = s.estado === "travada" && !s.vazia ? "Retire o prato. Bom apetite!" : "Bom apetite";
+        out.detalhe = s.estado === "travada" && !s.vazia ? t.fimRetire : t.fim;
         break;
     }
     if (s.estado === "problema" && this.fase !== "concluido") { out.cor = "erro"; out.frase = "Chame um atendente"; out.detalhe = s.problema; }
@@ -394,9 +404,9 @@ export class Fluxo {
   pesagem(s = this.sit || { estado: "vazia" }) {
     if (s.estado === "problema") return { estado: "problema", progresso: 0, texto: s.problema || "Balança com problema" };
     if (s.estado === "tara") return { estado: "tara", progresso: 0, texto: "Balança fora do zero" };
-    if (this.bloqueadoDesde) return { estado: "espera", progresso: 0, texto: "Aguarde: prato anterior sem comanda" };
+    if (this.bloqueadoDesde) return { estado: "espera", progresso: 0, texto: this.t.faixaEspera };
     if (this.fase === "pesando") return { estado: "pesando", progresso: Math.max(0, Math.min(1, s.progresso || 0)), texto: "Pesando… aguarde o sinal" };
-    if (s.estado === "travada" && !s.vazia) return { estado: "registrado", progresso: 1, texto: "Peso registrado · retire o prato" };
+    if (s.estado === "travada" && !s.vazia) return { estado: "registrado", progresso: 1, texto: this.t.faixaRegistrado };
     return { estado: "livre", progresso: 0, texto: "Balança pronta" };
   }
 }

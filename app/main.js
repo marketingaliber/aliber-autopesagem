@@ -16,9 +16,13 @@ import { procurarBancos } from "../core/pdv.js";
 import { entrar as entrarTecnico, conferir as conferirTecnico } from "../core/tecnico.js";
 import { listarVersoes, urlInstalador } from "../core/versoes.js";
 import { temaDaCor } from "../core/cores.js";
+import { termosDoModo } from "../core/termos.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ICONE = path.join(here, "assets", "icon.png");
+// 0.3.8: ícone novo (A da Aliber sobre a balança, fundo #060e5c; fontes em ferramentas/icone). Na bandeja do Windows
+// o .ico (tem a versão simplificada de 16-32 px, que se lê no tamanho pequeno)
+const ICONE_BANDEJA = path.join(here, "assets", process.platform === "win32" ? "icon.ico" : "bandeja.png");
 app.setAppUserModelId("br.com.aliber.autopesagem");
 if (!app.requestSingleInstanceLock()) app.quit();
 
@@ -399,6 +403,7 @@ app.whenReady().then(() => {
   });
   canal("marca:logoAtual", (chave) => { conferirTecnico(chave); return srv.logoAtual(); });
   canal("marca:tema", (cor) => temaDaCor(cor));
+  canal("modo:termos", (modo) => termosDoModo(modo));   // frases do modo do quiosque (prévia no Técnico)
   canal("pasta:abrirDados", () => shell.openPath(srv.fila.arquivo.replace(/fila\.json$/, "")));
   canal("versoes:listar", async (chave) => {
     conferirTecnico(chave);
@@ -418,7 +423,7 @@ app.whenReady().then(() => {
   abrirQuiosque();
   try { srv.iniciar(); } catch (e) { console.error("[iniciar]", e); }
 
-  tray = new Tray(ICONE);
+  tray = new Tray(ICONE_BANDEJA);
   tray.setToolTip("Aliber Autopesagem");
   montarMenu();
   tray.on("click", () => abrirPainel());
